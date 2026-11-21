@@ -494,6 +494,7 @@ dependencies = [
 name = "cliplet"
 version = "0.1.0"
 dependencies = [
+ "cliplet-core",
  "serde",
  "serde_json",
  "tauri",

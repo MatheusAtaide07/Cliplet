@@ -1,13 +1,14 @@
 //! Clipboard capture daemon for Wayland compositors with the data-control protocol
 //! (KDE Plasma, wlroots: Sway, Hyprland…). Every copy is classified and saved to the local
-//! SQLite database; binary content and large text go to the `media/` folder.
+//! SQLite database; binary content and large text go to the `media/` folder. A background
+//! thread deletes entries that weren't used for `settings.retention_days` days.
 
 mod capture;
 mod store;
 
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode, thread, time::Duration};
 
-use cliplet_core::paths;
+use cliplet_core::{db, now_ms, paths, retention};
 use wl_clipboard_rs::{
     paste::{Error, Seat},
     watch::{ClipboardEvent, ClipboardType, Watcher},
@@ -25,6 +26,7 @@ fn main() -> ExitCode {
         }
     };
     println!("cliplet daemon: saving to {}", data_dir.display());
+    spawn_purge_timer(data_dir);
 
     let mut watcher = match Watcher::new(ClipboardType::Regular, Seat::Unspecified) {
         Ok(w) => w,
@@ -64,6 +66,38 @@ fn main() -> ExitCode {
             }
         }
         first = false;
+    }
+}
+
+/// How often expired entries are looked for. The setting is re-read on every pass, so a change
+/// made in the app applies without restarting the daemon.
+const PURGE_EVERY: Duration = Duration::from_secs(60 * 60);
+
+/// Runs [`retention::purge_expired`] now and then every [`PURGE_EVERY`], on its own thread and
+/// connection (the main thread is blocked waiting for clipboard events).
+fn spawn_purge_timer(data_dir: PathBuf) {
+    let spawned = thread::Builder::new().name("purge".into()).spawn(move || {
+        let mut conn = match db::open(&data_dir.join(paths::DB_FILE)) {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("purge timer disabled, cannot open the database: {e}");
+                return;
+            }
+        };
+        loop {
+            match retention::purge_expired(&mut conn, &data_dir, now_ms()) {
+                Ok(0) => {}
+                Ok(n) => println!(
+                    "purged {n} entries unused for {} days",
+                    retention::retention_days(&conn)
+                ),
+                Err(e) => eprintln!("failed to purge expired entries: {e}"),
+            }
+            thread::sleep(PURGE_EVERY);
+        }
+    });
+    if let Err(e) = spawned {
+        eprintln!("cannot start the purge timer: {e}");
     }
 }
 

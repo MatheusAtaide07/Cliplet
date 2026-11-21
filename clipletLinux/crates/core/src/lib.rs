@@ -5,6 +5,7 @@ pub mod classify;
 pub mod db;
 pub mod hash;
 pub mod paths;
+pub mod retention;
 
 /// Current time in epoch milliseconds, the unit every timestamp column uses.
 pub fn now_ms() -> i64 {
