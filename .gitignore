@@ -107,3 +107,4 @@ coverage/
 *.jks
 # Tauri updater signing keys
 **/tauri-signing*
+.claude
