@@ -107,4 +107,6 @@ coverage/
 *.jks
 # Tauri updater signing keys
 **/tauri-signing*
-.claude
+
+# ─── Claude Code (local agent settings, skills, memory) ─────
+.claude/
