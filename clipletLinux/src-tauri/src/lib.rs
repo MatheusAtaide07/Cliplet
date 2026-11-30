@@ -3,7 +3,8 @@
 // The React page (src/App.jsx) runs inside a webview, a sandboxed browser page. It can't open
 // files or SQLite databases by itself. Instead it asks this Rust process for the data:
 //
-//   1. React calls `invoke("list_entries", { kind: "image" })` from `@tauri-apps/api/core`.
+//   1. React calls `invoke("search_entries", { query })` from `@tauri-apps/api/core`
+//      (wrapped in src/api.js).
 //   2. Tauri sends that call over its IPC bridge to the Rust function with the same name below,
 //      marked `#[tauri::command]`. The JS argument names become the Rust parameter names.
 //   3. That function queries the SQLite file (`~/.local/share/cliplet/cliplet.db`, the same file
@@ -14,91 +15,201 @@
 // The connection is opened once at startup and kept in Tauri's managed state (`Db`). Commands
 // get it through the `State<Db>` parameter. Both processes open the file in WAL mode, so the
 // app can read while the daemon is writing.
+//
+// Images are shown straight from `media/` through Tauri's asset protocol (`convertFileSrc` on
+// the JS side); only that folder is allowed, at startup in `run`.
 
-use std::sync::Mutex;
+mod cloud_key;
 
-use cliplet_core::{db, now_ms, paths, retention};
-use serde::Serialize;
-use tauri::State;
+use std::sync::{Mutex, MutexGuard};
+
+use cliplet_core::{
+    boards::{self, Board},
+    db, entries,
+    entries::Device,
+    now_ms, paths, retention,
+    search::{self, EntryRow, SearchQuery},
+};
+use tauri::{Manager, State};
+use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
 
 /// The SQLite connection, shared by all commands. The Mutex is needed because commands can run
 /// on several threads, and a rusqlite connection can only be used by one at a time.
 struct Db(Mutex<db::Connection>);
 
-/// One row of `entries`, as React receives it (field names stay snake_case in JS).
-#[derive(Serialize)]
-struct EntryRow {
-    id: String,
-    kind: String,
-    preview_text: Option<String>,
-    /// Inline content, cut to 300 characters to keep the IPC message small.
-    text_content: Option<String>,
-    /// Relative to the data dir, e.g. `media/<id>.png`.
-    file_path: Option<String>,
-    file_name: Option<String>,
-    mime_type: Option<String>,
-    byte_size: i64,
-    created_at: i64,
-    last_used_at: i64,
+impl Db {
+    fn lock(&self) -> Result<MutexGuard<'_, db::Connection>, String> {
+        self.0.lock().map_err(|e| e.to_string())
+    }
 }
 
-/// Called from React as `invoke("db_path")`; shows which database file the UI is reading.
+fn err<E: ToString>(e: E) -> String {
+    e.to_string()
+}
+
+/// `invoke("db_path")`: which database file the UI is reading.
 #[tauri::command]
 fn db_path() -> String {
     paths::db_path().display().to_string()
 }
 
-/// Called from React as `invoke("list_entries", { kind })`. `kind` is null for "all types", or
-/// one of text, image, color, file, link, unknown. Returns up to 200 entries, most recently
-/// used first. Errors become a rejected promise on the JS side.
+/// `invoke("data_dir")`: absolute data folder; `file_path` values are relative to it.
 #[tauri::command]
-fn list_entries(db: State<Db>, kind: Option<String>) -> Result<Vec<EntryRow>, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
-    let mut stmt = conn
-        .prepare(
-            "SELECT id, kind, preview_text, substr(text_content, 1, 300), file_path, file_name,
-                    mime_type, byte_size, created_at, last_used_at
-               FROM entries
-              WHERE (?1 IS NULL OR kind = ?1)   -- null = no type filter
-              ORDER BY last_used_at DESC
-              LIMIT 200",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([kind], |r| {
-            Ok(EntryRow {
-                id: r.get(0)?,
-                kind: r.get(1)?,
-                preview_text: r.get(2)?,
-                text_content: r.get(3)?,
-                file_path: r.get(4)?,
-                file_name: r.get(5)?,
-                mime_type: r.get(6)?,
-                byte_size: r.get(7)?,
-                created_at: r.get(8)?,
-                last_used_at: r.get(9)?,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-    rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
+fn data_dir() -> String {
+    paths::data_dir().display().to_string()
 }
 
-/// Called from React as `invoke("get_retention_days")`: after how many days without use an
-/// entry is deleted. 0 means never.
+/// `invoke("search_entries", { query })`, where `query` has the optional fields of
+/// [`SearchQuery`] (text, kind, board_id, device_id, used_from, used_to). Returns up to 200
+/// entries, most recently used first. Errors become a rejected promise on the JS side.
+#[tauri::command]
+fn search_entries(db: State<Db>, query: SearchQuery) -> Result<Vec<EntryRow>, String> {
+    search::search(&*db.lock()?, &query).map_err(err)
+}
+
+/// `invoke("list_devices")`: devices that appear in the history, for the device filter.
+#[tauri::command]
+fn list_devices(db: State<Db>) -> Result<Vec<Device>, String> {
+    entries::list_devices(&*db.lock()?).map_err(err)
+}
+
+/// `invoke("list_boards")`.
+#[tauri::command]
+fn list_boards(db: State<Db>) -> Result<Vec<Board>, String> {
+    boards::list(&*db.lock()?).map_err(err)
+}
+
+/// `invoke("create_board", { name, color })`, color as `#RRGGBB`.
+#[tauri::command]
+fn create_board(db: State<Db>, name: String, color: String) -> Result<Board, String> {
+    boards::create(&*db.lock()?, &name, &color, now_ms()).map_err(err)
+}
+
+/// `invoke("update_board", { id, name, color })`.
+#[tauri::command]
+fn update_board(db: State<Db>, id: String, name: String, color: String) -> Result<Board, String> {
+    boards::update(&*db.lock()?, &id, &name, &color, now_ms()).map_err(err)
+}
+
+/// `invoke("delete_board", { id })`. The board's entries stay in the history.
+#[tauri::command]
+fn delete_board(db: State<Db>, id: String) -> Result<bool, String> {
+    boards::delete(&*db.lock()?, &id).map_err(err)
+}
+
+/// `invoke("add_to_board", { entryId, boardId })`.
+#[tauri::command]
+fn add_to_board(db: State<Db>, entry_id: String, board_id: String) -> Result<(), String> {
+    boards::add_entry(&*db.lock()?, &entry_id, &board_id, now_ms()).map_err(err)
+}
+
+/// `invoke("remove_from_board", { entryId, boardId })`.
+#[tauri::command]
+fn remove_from_board(db: State<Db>, entry_id: String, board_id: String) -> Result<(), String> {
+    boards::remove_entry(&*db.lock()?, &entry_id, &board_id).map_err(err)
+}
+
+/// `invoke("delete_entry", { id })`: removes the entry and its media file.
+#[tauri::command]
+fn delete_entry(db: State<Db>, id: String) -> Result<bool, String> {
+    entries::delete(&*db.lock()?, &paths::data_dir(), &id).map_err(err)
+}
+
+/// `invoke("queue_upload", { id })`: the user chose to send this entry to the cloud. It is only
+/// marked `pending_upload` here; the sync worker that uploads it doesn't exist yet.
+#[tauri::command]
+fn queue_upload(db: State<Db>, id: String) -> Result<bool, String> {
+    entries::queue_upload(&*db.lock()?, &id).map_err(err)
+}
+
+/// `invoke("copy_entry", { id })`: puts an entry back on the clipboard and moves it to the top.
+///
+/// The exact stored bytes are offered, so when the daemon sees this copy its hash matches the
+/// existing row and it only touches it instead of saving a duplicate. Uses the data-control
+/// protocol (like the daemon), so it works on the same compositors; wl-clipboard-rs keeps
+/// serving the data from a background thread until something else is copied.
+#[tauri::command]
+fn copy_entry(db: State<Db>, id: String) -> Result<(), String> {
+    let src = entries::clip_source(&*db.lock()?, &id)
+        .map_err(err)?
+        .ok_or("this entry no longer exists")?;
+    let data_dir = paths::data_dir();
+
+    let source = match (&src.text_content, &src.file_path) {
+        (Some(text), _) => MimeSource {
+            source: Source::Bytes(text.as_bytes().into()),
+            mime_type: MimeType::Text,
+        },
+        (None, Some(rel)) => {
+            let path = entries::media_path(&data_dir, rel).ok_or("invalid media path")?;
+            if src.kind == "file" {
+                // Offered as a file, like a file manager copy, so it can be pasted as one.
+                let url = url::Url::from_file_path(&path).map_err(|_| "invalid media path")?;
+                MimeSource {
+                    source: Source::Bytes(format!("{url}\r\n").into_bytes().into()),
+                    mime_type: MimeType::Specific("text/uri-list".into()),
+                }
+            } else {
+                let bytes = std::fs::read(&path)
+                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+                let mime_type = match (src.kind.as_str(), &src.mime_type) {
+                    ("text" | "link" | "color", _) => MimeType::Text,
+                    (_, Some(m)) => MimeType::Specific(m.clone()),
+                    (_, None) => MimeType::Specific("application/octet-stream".into()),
+                };
+                MimeSource { source: Source::Bytes(bytes.into()), mime_type }
+            }
+        }
+        (None, None) => return Err("this entry has no content on this device".into()),
+    };
+
+    Options::new()
+        .copy_multi(vec![source])
+        .map_err(|e| format!("cannot set the clipboard: {e}"))?;
+    db::touch(&*db.lock()?, &id, now_ms()).map_err(err)
+}
+
+/// `invoke("get_retention_days")`: after how many days without use an entry is deleted.
+/// 0 means never.
 #[tauri::command]
 fn get_retention_days(db: State<Db>) -> Result<i64, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
-    Ok(retention::retention_days(&conn))
+    Ok(retention::retention_days(&*db.lock()?))
 }
 
-/// Called from React as `invoke("set_retention_days", { days })`, with 7, 15, 30 or 0 (never).
+/// `invoke("set_retention_days", { days })`, with 7, 15, 30 or 0 (never).
 /// Saves the setting and deletes what is already past the new limit right away (the daemon's
 /// timer would only get to it within the hour). Returns how many entries were deleted.
 #[tauri::command]
 fn set_retention_days(db: State<Db>, days: i64) -> Result<usize, String> {
-    let mut conn = db.0.lock().map_err(|e| e.to_string())?;
-    retention::set_retention_days(&conn, days).map_err(|e| e.to_string())?;
-    retention::purge_expired(&mut conn, &paths::data_dir(), now_ms()).map_err(|e| e.to_string())
+    let mut conn = db.lock()?;
+    retention::set_retention_days(&conn, days).map_err(err)?;
+    retention::purge_expired(&mut conn, &paths::data_dir(), now_ms()).map_err(err)
+}
+
+/// Runs a secret-store call on a worker thread: it talks to D-Bus and may wait for the user to
+/// unlock KWallet / GNOME Keyring, which must not freeze the window.
+async fn off_main<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
+}
+
+/// `invoke("cloud_key_status")`: whether a cloud API key is saved (never the key itself).
+#[tauri::command]
+async fn cloud_key_status() -> Result<cloud_key::KeyStatus, String> {
+    off_main(cloud_key::status).await
+}
+
+/// `invoke("set_cloud_key", { key })`: saves the key in the system keyring.
+#[tauri::command]
+async fn set_cloud_key(key: String) -> Result<cloud_key::KeyStatus, String> {
+    off_main(move || cloud_key::save(&key)).await
+}
+
+/// `invoke("remove_cloud_key")`.
+#[tauri::command]
+async fn remove_cloud_key() -> Result<cloud_key::KeyStatus, String> {
+    off_main(cloud_key::remove).await
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -115,12 +226,35 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         // Makes the connection available to commands as `State<Db>`.
         .manage(Db(Mutex::new(conn)))
+        .setup(|app| {
+            // The asset protocol may only read the media folder. Set here rather than in
+            // tauri.conf.json so it follows `$XDG_DATA_HOME`.
+            match paths::media_dir() {
+                Ok(dir) => app.asset_protocol_scope().allow_directory(dir, false)?,
+                Err(e) => eprintln!("image previews disabled, no media folder: {e}"),
+            }
+            Ok(())
+        })
         // Only the functions listed here can be called from JS with `invoke`.
         .invoke_handler(tauri::generate_handler![
             db_path,
-            list_entries,
+            data_dir,
+            search_entries,
+            list_devices,
+            list_boards,
+            create_board,
+            update_board,
+            delete_board,
+            add_to_board,
+            remove_from_board,
+            delete_entry,
+            queue_upload,
+            copy_entry,
             get_retention_days,
-            set_retention_days
+            set_retention_days,
+            cloud_key_status,
+            set_cloud_key,
+            remove_cloud_key
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -1,0 +1,45 @@
+// One function per Rust command in src-tauri/src/lib.rs.
+//
+// `invoke` sends the call over Tauri's IPC bridge and returns a Promise that resolves with the
+// command's return value, or rejects with the error string when the Rust side returns Err.
+// Top-level argument names are camelCase here and arrive snake_case in Rust (entryId ->
+// entry_id); the fields inside `query` are passed through as-is, so they stay snake_case.
+
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+
+export const api = {
+  dbPath: () => invoke("db_path"),
+  dataDir: () => invoke("data_dir"),
+
+  /** query: { text, kind, board_id, device_id, used_from, used_to }, all optional. */
+  search: (query) => invoke("search_entries", { query }),
+  listDevices: () => invoke("list_devices"),
+
+  listBoards: () => invoke("list_boards"),
+  createBoard: (name, color) => invoke("create_board", { name, color }),
+  updateBoard: (id, name, color) => invoke("update_board", { id, name, color }),
+  deleteBoard: (id) => invoke("delete_board", { id }),
+  addToBoard: (entryId, boardId) => invoke("add_to_board", { entryId, boardId }),
+  removeFromBoard: (entryId, boardId) => invoke("remove_from_board", { entryId, boardId }),
+
+  copyEntry: (id) => invoke("copy_entry", { id }),
+  deleteEntry: (id) => invoke("delete_entry", { id }),
+  queueUpload: (id) => invoke("queue_upload", { id }),
+
+  getRetentionDays: () => invoke("get_retention_days"),
+  setRetentionDays: (days) => invoke("set_retention_days", { days }),
+
+  /** Never returns the key itself: { saved, ends_with }. */
+  cloudKeyStatus: () => invoke("cloud_key_status"),
+  setCloudKey: (key) => invoke("set_cloud_key", { key }),
+  removeCloudKey: () => invoke("remove_cloud_key"),
+
+  openLink: (url) => openUrl(url),
+};
+
+/** URL the webview can load for a file in media/ (served by Tauri's asset protocol). */
+export function mediaUrl(dataDir, relPath) {
+  if (!dataDir || !relPath) return null;
+  return convertFileSrc(`${dataDir}/${relPath}`);
+}

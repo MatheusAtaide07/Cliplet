@@ -5,11 +5,10 @@ pub const APP_ID: &str = "cliplet";
 pub const DB_FILE: &str = "cliplet.db";
 pub const MEDIA_DIR: &str = "media";
 
-/// `$CLIPLET_DATA_DIR` if set (handy for development), otherwise `$XDG_DATA_HOME/cliplet`.
+/// Fixed location of the local data: `$XDG_DATA_HOME/cliplet` (normally
+/// `~/.local/share/cliplet`). It can't be changed; the app and the daemon create it, with the
+/// database inside, the first time they run.
 pub fn data_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("CLIPLET_DATA_DIR").filter(|d| !d.is_empty()) {
-        return PathBuf::from(dir);
-    }
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from(".local/share"))
         .join(APP_ID)

@@ -20,7 +20,12 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 # Shared with the capture daemon: database path, schema and SQLite access.
 cliplet-core = { path = "../crates/core" }
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+url = "2"
+# Puts entries back on the clipboard through the same data-control protocol the daemon reads.
+wl-clipboard-rs = "0.9"
+# Cloud API key, kept in the desktop secret store (KWallet / GNOME Keyring), not in SQLite.
+keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }

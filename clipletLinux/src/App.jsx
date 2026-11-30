@@ -1,171 +1,450 @@
-// Test screen: lists the clipboard entries saved in the local SQLite database, with a type filter.
+// Main window: sidebar (history, boards, settings), search and filters, and the entry list.
 //
 // How this page gets to the database
 // ----------------------------------
-// This component runs in Tauri's webview, which has no file or SQLite access. It reads data by
-// calling Rust commands with `invoke` (imported below):
+// This component runs in Tauri's webview, which has no file or SQLite access. It reads and
+// changes data by calling the Rust commands in src-tauri/src/lib.rs through `invoke`, wrapped in
+// src/api.js:
 //
-//   invoke("list_entries", { kind })  →  Tauri IPC  →  `list_entries` in src-tauri/src/lib.rs
-//                                     →  SQL query on ~/.local/share/cliplet/cliplet.db
-//                                     ←  rows serialized to JSON, returned as JS objects
-//
-// `invoke` returns a Promise. It resolves with the command's return value, or rejects with the
-// error string if the Rust side returned Err. Only commands registered in `generate_handler!`
-// in lib.rs can be called this way.
+//   api.search(query)  ->  invoke("search_entries", { query })  ->  Tauri IPC
+//                      ->  SQL on ~/.local/share/cliplet/cliplet.db  ->  rows as JS objects
 //
 // The capture daemon writes to the same file from another process. React isn't told about new
-// rows, so the list is re-fetched every 2 seconds.
-//
-// "Delete after" sets settings.retention_days: entries not used for that many days are deleted
-// with their media file (by the daemon's hourly timer, and right away when the value changes).
-// Entries in a board are kept.
+// rows, so the list (and the boards and devices) is re-fetched every 2 seconds.
 
-import { useCallback, useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "./api";
+import BoardDialog from "./components/BoardDialog";
+import EntryRow from "./components/EntryRow";
+import FilterBar from "./components/FilterBar";
+import SettingsDialog from "./components/SettingsDialog";
+import Sidebar from "./components/Sidebar";
+import { dateRange } from "./format";
+import { Icon } from "./icons";
 import "./App.css";
 
-// The six values allowed in entries.kind (see crates/core/schema.sql).
-const KINDS = ["text", "image", "color", "file", "link", "unknown"];
 const REFRESH_MS = 2000;
-// Values accepted by `set_retention_days` (crates/core/src/retention.rs). 0 = never.
-const RETENTION_OPTIONS = [
-  { days: 7, label: "7 days" },
-  { days: 15, label: "15 days" },
-  { days: 30, label: "30 days" },
-  { days: 0, label: "never" },
-];
+const SEARCH_DEBOUNCE_MS = 200;
+const DELETE_ARM_MS = 3000;
+const MAX_ROWS = 200;
 
-function App() {
-  const [dbPath, setDbPath] = useState("");
-  const [kind, setKind] = useState(""); // "" = all types
-  const [entries, setEntries] = useState([]);
-  const [error, setError] = useState("");
-  const [retentionDays, setRetentionDays] = useState(null); // null until loaded
-
-  const load = useCallback(async () => {
-    try {
-      // `kind` goes to the Rust parameter of the same name. null means "no filter" there
-      // (Option<String> = None), which the SQL handles with `?1 IS NULL`.
-      const rows = await invoke("list_entries", { kind: kind || null });
-      setEntries(rows);
-      setError("");
-    } catch (e) {
-      setError(String(e));
-    }
-  }, [kind]);
-
-  // Which database file the Rust side opened, shown at the top, and the retention setting.
+function useDebounced(value, ms) {
+  const [debounced, setDebounced] = useState(value);
   useEffect(() => {
-    invoke("db_path").then(setDbPath, (e) => setError(String(e)));
-    invoke("get_retention_days").then(setRetentionDays, (e) => setError(String(e)));
+    const t = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(t);
+  }, [value, ms]);
+  return debounced;
+}
+
+export default function App() {
+  // Filters
+  const [text, setText] = useState("");
+  const searchText = useDebounced(text, SEARCH_DEBOUNCE_MS);
+  const [kind, setKind] = useState("");
+  const [dateId, setDateId] = useState("");
+  const [deviceId, setDeviceId] = useState("");
+  const [boardId, setBoardId] = useState(null); // null = whole history
+
+  // Data
+  const [entries, setEntries] = useState([]);
+  const [boards, setBoards] = useState([]);
+  const [devices, setDevices] = useState([]);
+  const [loaded, setLoaded] = useState(false);
+  const [now, setNow] = useState(Date.now());
+  const [dataDir, setDataDir] = useState("");
+  const [dbPath, setDbPath] = useState("");
+  const [retentionDays, setRetentionDays] = useState(null); // null until loaded
+  const [error, setError] = useState("");
+
+  // UI
+  const [selectedId, setSelectedId] = useState(null);
+  const [armedDeleteId, setArmedDeleteId] = useState(null);
+  const [boardDialog, setBoardDialog] = useState(null); // { board, entry } while open
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toast, setToast] = useState(null);
+
+  const searchRef = useRef(null);
+  const requestId = useRef(0);
+  const toastTimer = useRef(null);
+  const armTimer = useRef(null);
+
+  const notify = useCallback((message, tone = "ok") => {
+    clearTimeout(toastTimer.current);
+    setToast({ message, tone, key: Date.now() });
+    toastTimer.current = setTimeout(() => setToast(null), tone === "error" ? 5000 : 2200);
   }, []);
 
-  // Saves the new limit; the Rust side deletes what is already past it, so reload the list.
-  const changeRetention = async (days) => {
-    try {
-      await invoke("set_retention_days", { days });
-      setRetentionDays(days);
-      await load();
-    } catch (e) {
-      setError(String(e));
-    }
-  };
+  const fail = useCallback((e) => notify(String(e), "error"), [notify]);
 
-  // Load now, and again every 2 s. Runs again whenever the filter changes.
+  const load = useCallback(async () => {
+    const id = ++requestId.current;
+    // Rebuilt on every call so "Today" moves on at midnight.
+    const query = {
+      text: searchText.trim() || null,
+      kind: kind || null,
+      board_id: boardId,
+      device_id: deviceId || null,
+      ...dateRange(dateId),
+    };
+    try {
+      const [rows, boardRows, deviceRows] = await Promise.all([
+        api.search(query),
+        api.listBoards(),
+        api.listDevices(),
+      ]);
+      // A newer request was started meanwhile (filters changed): drop this answer.
+      if (id !== requestId.current) return;
+      setEntries(rows);
+      setBoards(boardRows);
+      setDevices(deviceRows);
+      setNow(Date.now());
+      setLoaded(true);
+      setError("");
+    } catch (e) {
+      if (id === requestId.current) setError(String(e));
+    }
+  }, [searchText, kind, boardId, deviceId, dateId]);
+
+  useEffect(() => {
+    api.dbPath().then(setDbPath, fail);
+    api.dataDir().then(setDataDir, fail);
+    api.getRetentionDays().then(setRetentionDays, fail);
+  }, [fail]);
+
+  // Load now, and again every 2 s. Runs again whenever a filter changes.
   useEffect(() => {
     load();
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
   }, [load]);
 
+  // The board being viewed was deleted (here or on another device).
+  useEffect(() => {
+    if (boardId && loaded && !boards.some((b) => b.id === boardId)) setBoardId(null);
+  }, [boards, boardId, loaded]);
+
+  // ---- Entry actions ------------------------------------------------------------------------
+
+  const copy = useCallback(
+    async (entry) => {
+      try {
+        await api.copyEntry(entry.id);
+        notify("Copied to clipboard");
+        load();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [load, notify, fail],
+  );
+
+  const remove = useCallback(
+    async (entry) => {
+      clearTimeout(armTimer.current);
+      // First press arms the button, the second one deletes.
+      if (armedDeleteId !== entry.id) {
+        setArmedDeleteId(entry.id);
+        armTimer.current = setTimeout(() => setArmedDeleteId(null), DELETE_ARM_MS);
+        return;
+      }
+      setArmedDeleteId(null);
+      try {
+        await api.deleteEntry(entry.id);
+        setEntries((list) => list.filter((e) => e.id !== entry.id));
+        notify("Entry deleted");
+        load();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [armedDeleteId, load, notify, fail],
+  );
+
+  const upload = useCallback(
+    async (entry) => {
+      try {
+        await api.queueUpload(entry.id);
+        notify("Queued for upload to the cloud");
+        load();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [load, notify, fail],
+  );
+
+  const toggleBoard = useCallback(
+    async (entry, board) => {
+      const inBoard = entry.board_ids.includes(board.id);
+      // Show the change right away; the reload confirms it.
+      setEntries((list) =>
+        list.map((e) =>
+          e.id === entry.id
+            ? {
+                ...e,
+                board_ids: inBoard
+                  ? e.board_ids.filter((b) => b !== board.id)
+                  : [...e.board_ids, board.id],
+              }
+            : e,
+        ),
+      );
+      try {
+        if (inBoard) await api.removeFromBoard(entry.id, board.id);
+        else await api.addToBoard(entry.id, board.id);
+      } catch (e) {
+        fail(e);
+      }
+      load();
+    },
+    [load, fail],
+  );
+
+  const openLink = useCallback(
+    (entry) => api.openLink((entry.text_content ?? entry.preview_text ?? "").trim()).catch(fail),
+    [fail],
+  );
+
+  const newBoardFor = useCallback((entry) => setBoardDialog({ board: null, entry }), []);
+
+  // ---- Boards --------------------------------------------------------------------------------
+
+  const saveBoard = async (name, color) => {
+    const { board, entry } = boardDialog;
+    if (board) {
+      await api.updateBoard(board.id, name, color);
+      notify("Board saved");
+    } else {
+      const created = await api.createBoard(name, color);
+      if (entry) await api.addToBoard(entry.id, created.id);
+      notify(entry ? `Added to ${created.name}` : `Board ${created.name} created`);
+    }
+    setBoardDialog(null);
+    load();
+  };
+
+  const deleteBoard = async () => {
+    const { board } = boardDialog;
+    await api.deleteBoard(board.id);
+    if (boardId === board.id) setBoardId(null);
+    setBoardDialog(null);
+    notify(`Board ${board.name} deleted`);
+    load();
+  };
+
+  const changeRetention = async (days) => {
+    try {
+      const deleted = await api.setRetentionDays(days);
+      setRetentionDays(days);
+      notify(deleted ? `Setting saved, ${deleted} old entries removed` : "Setting saved");
+      load();
+    } catch (e) {
+      fail(e);
+    }
+  };
+
+  const clearFilters = () => {
+    setText("");
+    setKind("");
+    setDateId("");
+    setDeviceId("");
+  };
+
+  // ---- Keyboard ------------------------------------------------------------------------------
+  // Ctrl+F or / focuses the search; Up/Down pick an entry (also while typing in the search);
+  // Enter copies it; Delete deletes it (press twice).
+
+  const dialogOpen = boardDialog !== null || settingsOpen;
+  useEffect(() => {
+    if (dialogOpen) return undefined;
+    const onKey = (e) => {
+      const target = e.target;
+      const inSearch = target === searchRef.current;
+      const inField = !inSearch && target.closest?.("input, textarea, select, .menu");
+      if ((e.ctrlKey && e.key.toLowerCase() === "f") || (e.key === "/" && !inField && !inSearch)) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+        return;
+      }
+      if (inField || e.ctrlKey || e.altKey || e.metaKey) return;
+      // Enter / Delete on a focused button belong to that button.
+      const onButton = Boolean(target.closest?.("button, a"));
+      const index = entries.findIndex((x) => x.id === selectedId);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!entries.length) return;
+        const next =
+          index === -1
+            ? 0
+            : Math.min(entries.length - 1, Math.max(0, index + (e.key === "ArrowDown" ? 1 : -1)));
+        setSelectedId(entries[next].id);
+      } else if (e.key === "Enter" && !onButton && (index !== -1 || (inSearch && entries.length))) {
+        e.preventDefault();
+        copy(entries[index === -1 ? 0 : index]);
+      } else if (e.key === "Delete" && !inSearch && !onButton && index !== -1) {
+        e.preventDefault();
+        remove(entries[index]);
+      } else if (e.key === "Escape" && !inSearch) {
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [dialogOpen, entries, selectedId, copy, remove]);
+
+  // ---- Render --------------------------------------------------------------------------------
+
+  const board = boards.find((b) => b.id === boardId);
+  const filtered = Boolean(searchText.trim() || kind || dateId || deviceId);
+
   return (
-    <main>
-      <p>
-        DB: <code>{dbPath}</code> · {entries.length} entries (max 200)
-      </p>
+    <div className="app">
+      <Sidebar
+        boards={boards}
+        boardId={boardId}
+        onSelectBoard={(id) => {
+          setBoardId(id);
+          setSelectedId(null);
+        }}
+        onNewBoard={() => setBoardDialog({ board: null, entry: null })}
+        onEditBoard={(b) => setBoardDialog({ board: b, entry: null })}
+        onOpenSettings={() => setSettingsOpen(true)}
+      />
 
-      <label>
-        Type:{" "}
-        <select value={kind} onChange={(e) => setKind(e.target.value)}>
-          <option value="">all</option>
-          {KINDS.map((k) => (
-            <option key={k} value={k}>
-              {k}
-            </option>
-          ))}
-        </select>
-      </label>{" "}
-      <label>
-        Delete after:{" "}
-        <select
-          value={retentionDays ?? ""}
-          disabled={retentionDays === null}
-          onChange={(e) => changeRetention(Number(e.target.value))}
-        >
-          {retentionDays === null && <option value="">…</option>}
-          {RETENTION_OPTIONS.map((o) => (
-            <option key={o.days} value={o.days}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-      </label>{" "}
-      <button onClick={load}>Refresh</button>
+      <main className="main">
+        <header className="main-head">
+          <div className="title">
+            {board ? (
+              <>
+                <span className="dot dot-lg" style={{ background: board.color }} />
+                <h1>{board.name}</h1>
+                <button
+                  className="icon-btn"
+                  onClick={() => setBoardDialog({ board, entry: null })}
+                  title="Edit board"
+                  aria-label="Edit board"
+                >
+                  <Icon name="pencil" size={16} />
+                </button>
+              </>
+            ) : (
+              <h1>Clipboard history</h1>
+            )}
+          </div>
+          {loaded && (
+            <span className="result-count">
+              {entries.length >= MAX_ROWS
+                ? `Latest ${MAX_ROWS} entries`
+                : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
+            </span>
+          )}
+        </header>
 
-      {error && <p className="error">{error}</p>}
+        <FilterBar
+          ref={searchRef}
+          text={text}
+          onText={setText}
+          kind={kind}
+          onKind={setKind}
+          dateId={dateId}
+          onDate={setDateId}
+          deviceId={deviceId}
+          onDevice={setDeviceId}
+          devices={devices}
+          onClear={clearFilters}
+        />
 
-      <table>
-        <thead>
-          <tr>
-            <th>type</th>
-            <th>content</th>
-            <th>file</th>
-            <th>size</th>
-            <th>created</th>
-            <th>last used</th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e) => (
-            <tr key={e.id}>
-              <td>{e.kind}</td>
-              <td>
-                <Content entry={e} />
-              </td>
-              <td>
-                {e.file_path}
-                {e.file_name && <div>{e.file_name}</div>}
-                {e.mime_type && <div className="muted">{e.mime_type}</div>}
-              </td>
-              <td>{e.byte_size} B</td>
-              <td>{formatTime(e.created_at)}</td>
-              <td>{formatTime(e.last_used_at)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </main>
+        {error && (
+          <div className="banner" role="alert">
+            <Icon name="alert" />
+            <span>{error}</span>
+            <button className="btn btn-small btn-blue" onClick={load}>
+              Retry
+            </button>
+          </div>
+        )}
+
+        {loaded && entries.length === 0 ? (
+          <EmptyState board={board} filtered={filtered} onClear={clearFilters} />
+        ) : (
+          <ul className="entry-list" role="listbox" aria-label="Clipboard entries">
+            {entries.map((e) => (
+              <EntryRow
+                key={e.id}
+                entry={e}
+                selected={e.id === selectedId}
+                armedDelete={e.id === armedDeleteId}
+                boards={boards}
+                dataDir={dataDir}
+                now={now}
+                onSelect={setSelectedId}
+                onCopy={copy}
+                onDelete={remove}
+                onUpload={upload}
+                onToggleBoard={toggleBoard}
+                onNewBoard={newBoardFor}
+                onOpenLink={openLink}
+              />
+            ))}
+          </ul>
+        )}
+      </main>
+
+      {boardDialog && (
+        <BoardDialog
+          board={boardDialog.board}
+          onSave={saveBoard}
+          onDelete={deleteBoard}
+          onClose={() => setBoardDialog(null)}
+        />
+      )}
+      {settingsOpen && (
+        <SettingsDialog
+          retentionDays={retentionDays}
+          onRetention={changeRetention}
+          dbPath={dbPath}
+          notify={notify}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
+
+      {toast && (
+        <div key={toast.key} className={`toast toast-${toast.tone}`} role="status">
+          <Icon name={toast.tone === "error" ? "alert" : "check"} size={16} />
+          {toast.message}
+        </div>
+      )}
+    </div>
   );
 }
 
-// What to show in the "content" column for each type.
-function Content({ entry }) {
-  if (entry.kind === "color") {
-    // preview_text holds the color normalized to hex by the daemon.
-    return (
-      <span>
-        <span className="swatch" style={{ background: entry.preview_text }} />
-        {entry.preview_text} <span className="muted">({entry.text_content})</span>
-      </span>
-    );
+function EmptyState({ board, filtered, onClear }) {
+  let title;
+  let body;
+  if (filtered) {
+    title = "No entries match";
+    body = "Try other words or remove some filters.";
+  } else if (board) {
+    title = "This board is empty";
+    body = "Use the bookmark button on any entry to add it here.";
+  } else {
+    title = "Nothing copied yet";
+    body = "Copy text, a link, a color, an image or a file and it shows up here. The Cliplet daemon must be running to capture it.";
   }
-  // Text over 64 KB is stored in media/, so only preview_text is in the row.
-  return <span className="text">{entry.text_content ?? entry.preview_text ?? ""}</span>;
+  return (
+    <div className="empty">
+      <span className="empty-icon">
+        <Icon name={filtered ? "search" : board ? "bookmark" : "copy"} size={26} />
+      </span>
+      <h2>{title}</h2>
+      <p>{body}</p>
+      {filtered && (
+        <button className="btn btn-blue" onClick={onClear}>
+          Clear filters
+        </button>
+      )}
+    </div>
+  );
 }
-
-// Timestamps are epoch milliseconds.
-function formatTime(ms) {
-  return new Date(ms).toLocaleString();
-}
-
-export default App;

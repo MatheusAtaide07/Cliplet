@@ -78,7 +78,7 @@ pub fn purge_expired(conn: &mut Connection, data_dir: &Path, now_ms: i64) -> rus
 }
 
 /// Removes `data_dir/rel`, but only if `rel` is a plain relative path inside `media/`.
-fn remove_media(data_dir: &Path, rel: &str) {
+pub(crate) fn remove_media(data_dir: &Path, rel: &str) {
     if !is_media_path(rel) {
         eprintln!("not deleting {rel:?}: not inside {MEDIA_DIR}/");
         return;
@@ -91,7 +91,7 @@ fn remove_media(data_dir: &Path, rel: &str) {
 }
 
 /// `media/<something>` with only normal components (no `..`, no root, no `.`).
-fn is_media_path(rel: &str) -> bool {
+pub(crate) fn is_media_path(rel: &str) -> bool {
     let path = Path::new(rel);
     let mut parts = path.components();
     parts.next() == Some(Component::Normal(MEDIA_DIR.as_ref()))
