@@ -5,19 +5,34 @@ import { Icon } from "../icons";
 export default function Modal({ title, onClose, children, footer, width = 440, focusField = true }) {
   const panel = useRef(null);
 
+  // Parents pass a new `onClose` on every render, and the app re-renders every 2 s while it
+  // polls the database. The effects below read it through this ref so they run once per
+  // opening; otherwise the focus call would pull focus back to the first field (or the
+  // dialog) mid-typing.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  });
+
+  // Focus the first field, or the dialog itself, once when the dialog opens.
+  const focusFieldOnOpen = useRef(focusField);
+  useEffect(() => {
+    const first = focusFieldOnOpen.current
+      ? panel.current?.querySelector("input, select, textarea")
+      : null;
+    (first ?? panel.current)?.focus();
+  }, []);
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.key === "Escape") {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKey, true);
-    // Focus the first field, or the dialog itself.
-    const first = focusField ? panel.current?.querySelector("input, select, textarea") : null;
-    (first ?? panel.current)?.focus();
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose, focusField]);
+  }, []);
 
   return (
     <div className="backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
