@@ -18,13 +18,8 @@
 //
 // Images are shown straight from `media/` through Tauri's asset protocol (`convertFileSrc` on
 // the JS side); only that folder is allowed, at startup in `run`.
-//
-// Copying an entry back works on Wayland (data-control, like the daemon) and in X11 sessions
-// (GTK's clipboard); `clipboard` picks the one the session uses.
 
-mod clipboard;
 mod cloud_key;
-mod x11_clipboard;
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -35,9 +30,8 @@ use cliplet_core::{
     now_ms, paths, retention,
     search::{self, EntryRow, SearchQuery},
 };
-use tauri::{AppHandle, Manager, State};
-
-use clipboard::ClipData;
+use tauri::{Manager, State};
+use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
 
 /// The SQLite connection, shared by all commands. The Mutex is needed because commands can run
 /// on several threads, and a rusqlite connection can only be used by one at a time.
@@ -131,35 +125,47 @@ fn queue_upload(db: State<Db>, id: String) -> Result<bool, String> {
 /// `invoke("copy_entry", { id })`: puts an entry back on the clipboard and moves it to the top.
 ///
 /// The exact stored bytes are offered, so when the daemon sees this copy its hash matches the
-/// existing row and it only touches it instead of saving a duplicate.
+/// existing row and it only touches it instead of saving a duplicate. Uses the data-control
+/// protocol (like the daemon), so it works on the same compositors; wl-clipboard-rs keeps
+/// serving the data from a background thread until something else is copied.
 #[tauri::command]
-fn copy_entry(app: AppHandle, db: State<Db>, id: String) -> Result<(), String> {
+fn copy_entry(db: State<Db>, id: String) -> Result<(), String> {
     let src = entries::clip_source(&*db.lock()?, &id)
         .map_err(err)?
         .ok_or("this entry no longer exists")?;
     let data_dir = paths::data_dir();
 
-    let data = match (&src.text_content, &src.file_path) {
-        (Some(text), _) => ClipData::Text(text.as_bytes().to_vec()),
+    let source = match (&src.text_content, &src.file_path) {
+        (Some(text), _) => MimeSource {
+            source: Source::Bytes(text.as_bytes().into()),
+            mime_type: MimeType::Text,
+        },
         (None, Some(rel)) => {
             let path = entries::media_path(&data_dir, rel).ok_or("invalid media path")?;
             if src.kind == "file" {
                 // Offered as a file, like a file manager copy, so it can be pasted as one.
-                ClipData::File(url::Url::from_file_path(&path).map_err(|_| "invalid media path")?)
+                let url = url::Url::from_file_path(&path).map_err(|_| "invalid media path")?;
+                MimeSource {
+                    source: Source::Bytes(format!("{url}\r\n").into_bytes().into()),
+                    mime_type: MimeType::Specific("text/uri-list".into()),
+                }
             } else {
                 let bytes = std::fs::read(&path)
                     .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-                match (src.kind.as_str(), &src.mime_type) {
-                    ("text" | "link" | "color", _) => ClipData::Text(bytes),
-                    (_, Some(m)) => ClipData::Bytes { mime: m.clone(), bytes },
-                    (_, None) => ClipData::Bytes { mime: "application/octet-stream".into(), bytes },
-                }
+                let mime_type = match (src.kind.as_str(), &src.mime_type) {
+                    ("text" | "link" | "color", _) => MimeType::Text,
+                    (_, Some(m)) => MimeType::Specific(m.clone()),
+                    (_, None) => MimeType::Specific("application/octet-stream".into()),
+                };
+                MimeSource { source: Source::Bytes(bytes.into()), mime_type }
             }
         }
         (None, None) => return Err("this entry has no content on this device".into()),
     };
 
-    clipboard::set(&app, data)?;
+    Options::new()
+        .copy_multi(vec![source])
+        .map_err(|e| format!("cannot set the clipboard: {e}"))?;
     db::touch(&*db.lock()?, &id, now_ms()).map_err(err)
 }
 

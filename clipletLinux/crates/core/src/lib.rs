@@ -9,7 +9,6 @@ pub mod hash;
 pub mod paths;
 pub mod retention;
 pub mod search;
-pub mod session;
 
 #[cfg(test)]
 mod testutil;
