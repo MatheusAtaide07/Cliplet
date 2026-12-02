@@ -72,8 +72,9 @@ export default function SettingsDialog({ retentionDays, onRetention, dbPath, not
         <h3>Cloud database</h3>
         <p className="hint">
           The key that connects Cliplet to your cloud database. It is kept in your system keyring
-          (KWallet or GNOME Keyring), not in the Cliplet database. Nothing is uploaded unless you
-          choose Send to cloud on an entry.
+          (KWallet or GNOME Keyring), never in the Cliplet database. Without a keyring, you can
+          save it in a file only you can read. Nothing is uploaded unless you choose Send to cloud
+          on an entry.
         </p>
         <CloudKeyField notify={notify} />
       </section>

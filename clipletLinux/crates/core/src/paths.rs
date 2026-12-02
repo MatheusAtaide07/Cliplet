@@ -4,6 +4,8 @@ use std::{io, path::PathBuf};
 pub const APP_ID: &str = "cliplet";
 pub const DB_FILE: &str = "cliplet.db";
 pub const MEDIA_DIR: &str = "media";
+/// Cloud API key file in [`config_dir`], used only when there is no system keyring.
+pub const CLOUD_KEY_FILE: &str = "cloud-api-key";
 
 /// Fixed location of the local data: `$XDG_DATA_HOME/cliplet` (normally
 /// `~/.local/share/cliplet`). It can't be changed; the app and the daemon create it, with the
@@ -11,6 +13,13 @@ pub const MEDIA_DIR: &str = "media";
 pub fn data_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from(".local/share"))
+        .join(APP_ID)
+}
+
+/// `$XDG_CONFIG_HOME/cliplet` (normally `~/.config/cliplet`). Not created here.
+pub fn config_dir() -> PathBuf {
+    dirs::config_dir()
+        .unwrap_or_else(|| PathBuf::from(".config"))
         .join(APP_ID)
 }
 

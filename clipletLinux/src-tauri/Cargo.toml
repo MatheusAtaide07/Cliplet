@@ -29,3 +29,13 @@ url = "2"
 wl-clipboard-rs = "0.9"
 # Cloud API key, kept in the desktop secret store (KWallet / GNOME Keyring), not in SQLite.
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
+# The keyring backend's own error type, to tell "no Secret Service provider at all" (fall back to
+# a private file, if the user agrees) apart from "keyring locked / prompt dismissed" (don't).
+dbus-secret-service = "4"
+# O_NOFOLLOW and geteuid() for the key file.
+libc = "0.2"
+
+[dev-dependencies]
+# Builds the D-Bus errors the fallback rules are tested against.
+dbus = "0.9"
+tempfile = "3"

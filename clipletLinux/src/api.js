@@ -30,9 +30,10 @@ export const api = {
   getRetentionDays: () => invoke("get_retention_days"),
   setRetentionDays: (days) => invoke("set_retention_days", { days }),
 
-  /** Never returns the key itself: { saved, ends_with }. */
+  /** Never returns the key itself: { saved, ends_with, stored_in, file_path, keyring_available, problem }. */
   cloudKeyStatus: () => invoke("cloud_key_status"),
-  setCloudKey: (key) => invoke("set_cloud_key", { key }),
+  // allowFile: the user agreed to a private file because there is no system keyring.
+  setCloudKey: (key, allowFile = false) => invoke("set_cloud_key", { key, allowFile }),
   removeCloudKey: () => invoke("remove_cloud_key"),
 
   openLink: (url) => openUrl(url),

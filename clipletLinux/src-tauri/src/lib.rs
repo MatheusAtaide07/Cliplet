@@ -188,10 +188,10 @@ fn set_retention_days(db: State<Db>, days: i64) -> Result<usize, String> {
 
 /// Runs a secret-store call on a worker thread: it talks to D-Bus and may wait for the user to
 /// unlock KWallet / GNOME Keyring, which must not freeze the window.
-async fn off_main<T: Send + 'static>(
-    f: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(err)?
+async fn off_main<T: Send + 'static, E: From<String> + Send + 'static>(
+    f: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| E::from(err(e)))?
 }
 
 /// `invoke("cloud_key_status")`: whether a cloud API key is saved (never the key itself).
@@ -200,10 +200,15 @@ async fn cloud_key_status() -> Result<cloud_key::KeyStatus, String> {
     off_main(cloud_key::status).await
 }
 
-/// `invoke("set_cloud_key", { key })`: saves the key in the system keyring.
+/// `invoke("set_cloud_key", { key, allowFile })`: saves the key in the system keyring. With no
+/// keyring it fails with `{ code: "keyring_unavailable" }`, unless `allowFile` (the user agreed
+/// to a private file instead).
 #[tauri::command]
-async fn set_cloud_key(key: String) -> Result<cloud_key::KeyStatus, String> {
-    off_main(move || cloud_key::save(&key)).await
+async fn set_cloud_key(
+    key: String,
+    allow_file: bool,
+) -> Result<cloud_key::KeyStatus, cloud_key::SaveError> {
+    off_main(move || cloud_key::save(&key, allow_file)).await
 }
 
 /// `invoke("remove_cloud_key")`.

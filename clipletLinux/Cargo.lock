@@ -540,12 +540,16 @@ name = "cliplet"
 version = "0.1.0"
 dependencies = [
  "cliplet-core",
+ "dbus",
+ "dbus-secret-service",
  "keyring",
+ "libc",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
+ "tempfile",
  "url",
  "wl-clipboard-rs",
 ]
