@@ -8,3 +8,10 @@ cliplet-core = { path = "../core" }
 url = "2"
 uuid = { version = "1", features = ["v7"] }
 wl-clipboard-rs = "0.9"
+# X11 backend: pure Rust X protocol (no libxcb); XFixes reports clipboard owner changes.
+x11rb = { version = "0.13", features = ["xfixes"] }
+# poll() on the X connection, to time out on clipboard owners that never answer.
+libc = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

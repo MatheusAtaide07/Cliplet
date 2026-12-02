@@ -27,6 +27,8 @@ serde_json = "1"
 url = "2"
 # Puts entries back on the clipboard through the same data-control protocol the daemon reads.
 wl-clipboard-rs = "0.9"
+# Copy-back in X11 sessions, through the GTK that Tauri's window already runs on (same version).
+gtk = "0.18"
 # Cloud API key, kept in the desktop secret store (KWallet / GNOME Keyring), not in SQLite.
 keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 # The keyring backend's own error type, to tell "no Secret Service provider at all" (fall back to

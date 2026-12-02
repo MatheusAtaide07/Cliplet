@@ -1,19 +1,23 @@
-//! Clipboard capture daemon for Wayland compositors with the data-control protocol
-//! (KDE Plasma, wlroots: Sway, Hyprland…). Every copy is classified and saved to the local
-//! SQLite database; binary content and large text go to the `media/` folder. A background
-//! thread deletes entries that weren't used for `settings.retention_days` days.
+//! Clipboard capture daemon for Wayland compositors with the data-control protocol (KDE
+//! Plasma, wlroots: Sway, Hyprland…) and for X11 sessions (Xfce, Cinnamon, MATE, KDE on X11…).
+//! The backend is picked once at startup from the session ([`session::display_server`]); only
+//! that one runs. Every copy is classified and saved to the local SQLite database; binary
+//! content and large text go to the `media/` folder. A background thread deletes entries that
+//! weren't used for `settings.retention_days` days.
 
 mod capture;
 mod store;
+mod wayland;
+mod x11;
 
 use std::{path::PathBuf, process::ExitCode, thread, time::Duration};
 
-use cliplet_core::{db, now_ms, paths, retention};
-use wl_clipboard_rs::{
-    paste::{Error, Seat},
-    watch::{ClipboardEvent, ClipboardType, Watcher},
+use cliplet_core::{
+    db, now_ms, paths, retention,
+    session::{self, DisplayServer},
 };
 
+use capture::Selection;
 use store::{Outcome, Store};
 
 fn main() -> ExitCode {
@@ -25,47 +29,34 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    println!("cliplet daemon: saving to {}", data_dir.display());
+    let backend = session::display_server();
+    println!("cliplet daemon: saving to {}, using {}", data_dir.display(), backend.name());
     spawn_purge_timer(data_dir);
 
-    let mut watcher = match Watcher::new(ClipboardType::Regular, Seat::Unspecified) {
-        Ok(w) => w,
-        Err(e @ Error::MissingProtocol { .. }) => {
-            eprintln!("{e}");
-            return ExitCode::FAILURE;
+    // `initial` is the selection that was already there when the daemon started. If it is
+    // already in the history, leave its last_used_at alone so a restart doesn't reorder history.
+    let mut on_change = |sel: &mut dyn Selection, initial: bool| match capture::read(sel, &store) {
+        Ok(items) => {
+            for item in items {
+                match store.ingest(item, !initial) {
+                    Ok(outcome) => log(&outcome),
+                    Err(e) => eprintln!("failed to save clipboard entry: {e}"),
+                }
+            }
         }
-        Err(e) => {
-            eprintln!("cannot watch the clipboard: {e}");
-            return ExitCode::FAILURE;
-        }
+        Err(e) => eprintln!("failed to read clipboard: {e}"),
     };
 
-    // The first event is the selection that was already there when the daemon started. If it is
-    // already in the history, leave its last_used_at alone so a restart doesn't reorder history.
-    let mut first = true;
-    loop {
-        let event = match watcher.next_event() {
-            Ok(Some(event)) => event,
-            Ok(None) => return ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("clipboard error: {e}");
-                return ExitCode::FAILURE;
-            }
-        };
-        if let ClipboardEvent::Changed { mime_types, mut offer, .. } = event {
-            match capture::read(&mime_types, &mut offer, &store) {
-                Ok(items) => {
-                    for item in items {
-                        match store.ingest(item, !first) {
-                            Ok(outcome) => log(&outcome),
-                            Err(e) => eprintln!("failed to save clipboard entry: {e}"),
-                        }
-                    }
-                }
-                Err(e) => eprintln!("failed to read clipboard: {e}"),
-            }
+    let result = match backend {
+        DisplayServer::Wayland => wayland::run(&mut on_change),
+        DisplayServer::X11 => x11::run(&mut on_change),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{e}");
+            ExitCode::FAILURE
         }
-        first = false;
     }
 }
 
