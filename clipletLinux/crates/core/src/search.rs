@@ -20,6 +20,8 @@ pub struct SearchQuery {
     /// `last_used_at` range in epoch ms: `used_from <= last_used_at < used_to`.
     pub used_from: Option<i64>,
     pub used_to: Option<i64>,
+    /// How many rows to return, kept within `1..=LIMIT`; `None` means [`LIMIT`].
+    pub limit: Option<i64>,
 }
 
 /// One row of `entries`, as the UI receives it (field names stay snake_case in JS).
@@ -57,6 +59,7 @@ pub fn fts_query(text: &str) -> Option<String> {
 
 pub fn search(conn: &Connection, q: &SearchQuery) -> rusqlite::Result<Vec<EntryRow>> {
     let fts = q.text.as_deref().and_then(fts_query);
+    let limit = q.limit.unwrap_or(LIMIT).clamp(1, LIMIT);
     let mut stmt = conn.prepare_cached(
         "SELECT e.id, e.kind, e.preview_text, substr(e.text_content, 1, 300), e.file_path,
                 e.file_name, e.mime_type, e.byte_size, e.created_at, e.last_used_at,
@@ -77,7 +80,7 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> rusqlite::Result<Vec<EntryR
           LIMIT ?7",
     )?;
     let rows = stmt.query_map(
-        params![fts, q.kind, q.board_id, q.device_id, q.used_from, q.used_to, LIMIT],
+        params![fts, q.kind, q.board_id, q.device_id, q.used_from, q.used_to, limit],
         |r| {
             let boards: Option<String> = r.get(14)?;
             Ok(EntryRow {
@@ -190,6 +193,24 @@ mod tests {
         let mut want = vec![b1.id, b2.id];
         want.sort();
         assert_eq!(got, want);
+    }
+
+    #[test]
+    fn limit_keeps_the_most_recent_and_is_clamped() {
+        let conn = db::open_in_memory().unwrap();
+        let ids_by_age: Vec<String> =
+            (0..8).map(|i| add(&conn, Kind::Text, &format!("e{i}"), None, i)).collect();
+        let newest = |n: usize| -> Vec<&str> {
+            ids_by_age.iter().rev().take(n).map(String::as_str).collect()
+        };
+        let q = |limit| SearchQuery { limit: Some(limit), ..Default::default() };
+
+        assert_eq!(ids(&search(&conn, &q(5)).unwrap()), newest(5));
+        // 0 or negative would return nothing or everything in SQLite: at least one row instead.
+        assert_eq!(ids(&search(&conn, &q(0)).unwrap()), newest(1));
+        assert_eq!(ids(&search(&conn, &q(-1)).unwrap()), newest(1));
+        assert_eq!(search(&conn, &q(LIMIT + 1)).unwrap().len(), 8);
+        assert_eq!(search(&conn, &SearchQuery::default()).unwrap().len(), 8);
     }
 
     #[test]

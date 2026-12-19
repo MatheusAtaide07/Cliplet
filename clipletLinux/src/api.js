@@ -27,6 +27,11 @@ export const api = {
   deleteEntry: (id) => invoke("delete_entry", { id }),
   queueUpload: (id) => invoke("queue_upload", { id }),
 
+  // Quick panel (`cliplet --quick`) only. quickPick hides the panel; the process exits once
+  // something else is copied. quickClose exits right away.
+  quickPick: (id) => invoke("quick_pick", { id }),
+  quickClose: () => invoke("quick_close"),
+
   getRetentionDays: () => invoke("get_retention_days"),
   setRetentionDays: (days) => invoke("set_retention_days", { days }),
 

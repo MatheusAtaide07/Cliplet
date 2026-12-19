@@ -137,7 +137,7 @@ function EntryRow({
   );
 }
 
-function Preview({ entry, dataDir }) {
+export function Preview({ entry, dataDir }) {
   const text = entry.text_content ?? entry.preview_text ?? "";
   switch (entry.kind) {
     case "color": {

@@ -34,6 +34,12 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 dbus-secret-service = "4"
 # O_NOFOLLOW and geteuid() for the key file.
 libc = "0.2"
+# The quick panel (`cliplet --quick`) docks to the screen edge as a layer-shell overlay. Needs
+# the gtk-layer-shell system library (Fedora: gtk-layer-shell-devel). gtk matches the version
+# Tauri uses.
+gtk = "0.18"
+# v0_6: is_supported() and set_keyboard_mode() need library 0.6 or newer.
+gtk-layer-shell = { version = "0.8", features = ["v0_6"] }
 
 [dev-dependencies]
 # Builds the D-Bus errors the fallback rules are tested against.

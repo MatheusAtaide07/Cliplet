@@ -20,6 +20,7 @@
 // the JS side); only that folder is allowed, at startup in `run`.
 
 mod cloud_key;
+mod quick;
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -30,7 +31,7 @@ use cliplet_core::{
     now_ms, paths, retention,
     search::{self, EntryRow, SearchQuery},
 };
-use tauri::{Manager, State};
+use tauri::{Manager, State, WebviewWindowBuilder};
 use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
 
 /// The SQLite connection, shared by all commands. The Mutex is needed because commands can run
@@ -122,20 +123,15 @@ fn queue_upload(db: State<Db>, id: String) -> Result<bool, String> {
     entries::queue_upload(&*db.lock()?, &id).map_err(err)
 }
 
-/// `invoke("copy_entry", { id })`: puts an entry back on the clipboard and moves it to the top.
-///
-/// The exact stored bytes are offered, so when the daemon sees this copy its hash matches the
-/// existing row and it only touches it instead of saving a duplicate. Uses the data-control
-/// protocol (like the daemon), so it works on the same compositors; wl-clipboard-rs keeps
-/// serving the data from a background thread until something else is copied.
-#[tauri::command]
-fn copy_entry(db: State<Db>, id: String) -> Result<(), String> {
-    let src = entries::clip_source(&*db.lock()?, &id)
+/// The clipboard offer for an entry: the exact stored bytes, so when the daemon sees the copy
+/// its hash matches the existing row and it only touches it instead of saving a duplicate.
+fn clip_mime_source(conn: &db::Connection, id: &str) -> Result<MimeSource, String> {
+    let src = entries::clip_source(conn, id)
         .map_err(err)?
         .ok_or("this entry no longer exists")?;
     let data_dir = paths::data_dir();
 
-    let source = match (&src.text_content, &src.file_path) {
+    Ok(match (&src.text_content, &src.file_path) {
         (Some(text), _) => MimeSource {
             source: Source::Bytes(text.as_bytes().into()),
             mime_type: MimeType::Text,
@@ -161,8 +157,17 @@ fn copy_entry(db: State<Db>, id: String) -> Result<(), String> {
             }
         }
         (None, None) => return Err("this entry has no content on this device".into()),
-    };
+    })
+}
 
+/// `invoke("copy_entry", { id })`: puts an entry back on the clipboard and moves it to the top.
+///
+/// Uses the data-control protocol (like the daemon), so it works on the same compositors;
+/// wl-clipboard-rs keeps serving the data from a background thread until something else is
+/// copied (or the app exits).
+#[tauri::command]
+fn copy_entry(db: State<Db>, id: String) -> Result<(), String> {
+    let source = clip_mime_source(&*db.lock()?, &id)?;
     Options::new()
         .copy_multi(vec![source])
         .map_err(|e| format!("cannot set the clipboard: {e}"))?;
@@ -232,6 +237,21 @@ pub fn run() {
         // Makes the connection available to commands as `State<Db>`.
         .manage(Db(Mutex::new(conn)))
         .setup(|app| {
+            // `cliplet --quick` (bound to a global shortcut in the desktop settings) opens only
+            // the small "last 5 entries" panel; plain `cliplet` opens the main window.
+            if std::env::args().skip(1).any(|a| a == "--quick") {
+                quick::open(app.handle())?;
+            } else {
+                let config = app
+                    .config()
+                    .app
+                    .windows
+                    .iter()
+                    .find(|w| w.label == "main")
+                    .ok_or("no \"main\" window in tauri.conf.json")?
+                    .clone();
+                WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+            }
             // The asset protocol may only read the media folder. Set here rather than in
             // tauri.conf.json so it follows `$XDG_DATA_HOME`.
             match paths::media_dir() {
@@ -255,6 +275,8 @@ pub fn run() {
             delete_entry,
             queue_upload,
             copy_entry,
+            quick::quick_pick,
+            quick::quick_close,
             get_retention_days,
             set_retention_days,
             cloud_key_status,
