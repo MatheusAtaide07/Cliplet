@@ -64,11 +64,15 @@ public enum Outcome: Equatable {
 
 /// Writes captured items to SQLite and the media folder, without duplicates.
 /// A port of clipletLinux/crates/daemon/src/store.rs.
-public final class Store {
+public final class Store: Sendable {
     public let writer: any DatabaseWriter
     public let dataDir: URL
     let mediaDir: URL
-    public let deviceId: String
+    /// This device's id. Read from the database each time: it changes when the device leaves a
+    /// cloud space.
+    public var deviceId: String {
+        get throws { try writer.read(ClipletDatabase.currentDeviceId) }
+    }
     /// Above this many bytes, text goes to a file (`settings.inline_max_bytes`).
     public let inlineMax: Int
 
@@ -82,13 +86,11 @@ public final class Store {
         mediaDir = media
         try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
         Self.removeLeftoverTmp(in: media)
-        let setup = try writer.write { db -> (String, Int64) in
-            let id = try ClipletDatabase.currentDevice(db, device)
-            let max = try ClipletDatabase.settingInt(db, "inline_max_bytes", default: 65536)
-            return (id, max)
+        let inlineMax = try writer.write { db -> Int64 in
+            _ = try ClipletDatabase.currentDevice(db, device)
+            return try ClipletDatabase.settingInt(db, "inline_max_bytes", default: 65536)
         }
-        deviceId = setup.0
-        inlineMax = Int(Swift.max(0, setup.1))
+        self.inlineMax = Int(Swift.max(0, inlineMax))
     }
 
     /// Opens the shared database in the App Group container.
@@ -158,6 +160,15 @@ public final class Store {
                     previewText: cls.preview, content: content)
     }
 
+    /// Moves staged content to its place in `media/` for an entry and returns the relative path.
+    public func persist(_ staged: Staged, entryId: String) throws -> String {
+        let rel = "\(Paths.mediaDir)/\(entryId).\(staged.ext)"
+        guard let url = mediaURL(rel) else { throw ClipletError.invalidMediaPath }
+        try? FileManager.default.removeItem(at: url) // left by a download that failed halfway
+        try staged.persist(to: url)
+        return rel
+    }
+
     // MARK: - Saving
 
     /// Saves an item unless the same content is already in the history. A duplicate only gets
@@ -208,10 +219,14 @@ public final class Store {
                     }
 
                     try ClipletDatabase.insertEntry(db, .init(
-                        id: id, deviceId: deviceId, kind: item.kind, source: source,
+                        id: id, deviceId: try ClipletDatabase.currentDeviceId(db), kind: item.kind, source: source,
                         contentHash: hash, previewText: item.previewText,
                         textContent: textContent, filePath: rel, fileName: item.fileName,
                         mimeType: item.mimeType, byteSize: size), nowMs: now)
+                    // Off by default: nothing goes to the cloud unless the user asks for it.
+                    if try ClipletDatabase.settingInt(db, "auto_upload", default: 0) != 0 {
+                        try Entries.queueUpload(db, id: id)
+                    }
                     outcome = .new(id: id, kind: item.kind, filePath: rel, size: size)
                     return .commit
                 }

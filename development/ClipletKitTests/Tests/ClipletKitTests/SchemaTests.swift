@@ -6,15 +6,15 @@ final class SchemaTests: XCTestCase {
     /// The bundled schema.sql must stay byte-identical to the Linux one, so both apps read and
     /// write the same database layout. Only reads clipletLinux; skipped outside the monorepo.
     func testSchemaMatchesLinux() throws {
-        let clipletIOS = URL(fileURLWithPath: #filePath)
+        let development = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent() // ClipletKitTests
             .deletingLastPathComponent() // Tests
-            .deletingLastPathComponent() // ClipletKit
-            .deletingLastPathComponent() // clipletIOS
-        let linux = clipletIOS.deletingLastPathComponent()
+            .deletingLastPathComponent() // ClipletKitTests
+            .deletingLastPathComponent() // development
+        let linux = development.deletingLastPathComponent()
             .appendingPathComponent("clipletLinux/crates/core/schema.sql")
         guard FileManager.default.fileExists(atPath: linux.path) else {
-            throw XCTSkip("clipletLinux is not next to clipletIOS")
+            throw XCTSkip("clipletLinux is not next to development")
         }
         XCTAssertEqual(try ClipletDatabase.schemaSQL(), try String(contentsOf: linux, encoding: .utf8),
                        "Copy clipletLinux/crates/core/schema.sql into ClipletKit/Sources/ClipletKit/Resources/")

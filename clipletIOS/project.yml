@@ -33,6 +33,8 @@ targets:
       - path: App
     dependencies:
       - package: ClipletKit
+      - package: ClipletKit # the sync, only in the app: the extension stays small
+        product: ClipletCloud
       - target: CopyToHistory # embedded in Cliplet.app/PlugIns
     settings:
       base:

@@ -103,6 +103,10 @@ public enum ClipletDatabase {
         return value.flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) } ?? fallback
     }
 
+    public static func setSetting(_ db: Database, _ key: String, _ value: String) throws {
+        try db.execute(sql: "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", arguments: [key, value])
+    }
+
     /// Id of this device (the row with `is_current = 1`), created on first use.
     public static func currentDevice(_ db: Database, _ info: DeviceInfo) throws -> String {
         if let id = try String.fetchOne(db, sql: "SELECT id FROM devices WHERE is_current = 1") {
@@ -112,6 +116,14 @@ public enum ClipletDatabase {
         try db.execute(
             sql: "INSERT INTO devices (id, name, platform, is_current) VALUES (?, ?, ?, 1)",
             arguments: [id, info.name, info.platform])
+        return id
+    }
+
+    /// Id of this device, which `currentDevice` has created.
+    public static func currentDeviceId(_ db: Database) throws -> String {
+        guard let id = try String.fetchOne(db, sql: "SELECT id FROM devices WHERE is_current = 1") else {
+            throw ClipletError.noCurrentDevice
+        }
         return id
     }
 

@@ -7,6 +7,7 @@ import UIKit
 struct EntryRow: View {
     let entry: EntrySummary
     let imageURL: URL?
+    var boards: [Board] = []
 
     var body: some View {
         HStack(spacing: 12) {
@@ -15,17 +16,51 @@ struct EntryRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .lineLimit(2)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 5) {
+                    ForEach(boards) { board in
+                        Circle()
+                            .fill(Color(hex: board.color) ?? .gray)
+                            .frame(width: 8, height: 8)
+                            .accessibilityLabel("Board \(board.name)")
+                    }
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let error = entry.syncError {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                }
             }
             Spacer(minLength: 0)
+            cloudState
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Copies it to the clipboard")
+        .accessibilityHint(entry.needsDownload ? "Downloads it and copies it to the clipboard" : "Copies it to the clipboard")
+    }
+
+    /// Where the entry is. Nothing for entries that are only on this device, the usual case.
+    @ViewBuilder
+    private var cloudState: some View {
+        switch entry.syncStatus {
+        case .localOnly, .pendingRemoteDelete: EmptyView()
+        case .pendingUpload: cloudIcon("arrow.up.circle", "Waiting to be sent")
+        case .synced: cloudIcon("checkmark.icloud", "In the cloud")
+        case .remoteOnly: cloudIcon("icloud.and.arrow.down", "Only in the cloud")
+        case .pendingDownload: ProgressView().controlSize(.small)
+        }
+    }
+
+    private func cloudIcon(_ name: String, _ label: String) -> some View {
+        Image(systemName: name)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(label)
     }
 
     @ViewBuilder
@@ -38,6 +73,12 @@ struct EntryRow: View {
         case .image:
             if let imageURL {
                 Thumbnail(url: imageURL)
+            } else if let image = entry.thumbnail.flatMap(UIImage.init(data:)) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 44, height: 44)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
             } else {
                 icon
             }
@@ -55,19 +96,10 @@ struct EntryRow: View {
     }
 
     private var symbol: String {
-        switch entry.kind {
-        case .text: "text.alignleft"
-        case .link: "link"
-        case .color: "paintpalette"
-        case .image: "photo"
-        case .file: "doc"
-        case .unknown: "questionmark.square.dashed"
-        }
+        entry.kind.symbol
     }
 
-    private var kindName: String {
-        entry.kind.rawValue.prefix(1).uppercased() + entry.kind.rawValue.dropFirst()
-    }
+    private var kindName: String { entry.kind.label }
 
     private var title: String {
         if let p = entry.previewText, !p.isEmpty { return p }
@@ -85,6 +117,21 @@ struct EntryRow: View {
         }
         return parts.joined(separator: " · ")
     }
+}
+
+extension Kind {
+    var symbol: String {
+        switch self {
+        case .text: "text.alignleft"
+        case .link: "link"
+        case .color: "paintpalette"
+        case .image: "photo"
+        case .file: "doc"
+        case .unknown: "questionmark.square.dashed"
+        }
+    }
+
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
 /// A small, downsampled thumbnail of an image in `media/`, read off the main thread.

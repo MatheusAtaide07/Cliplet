@@ -1,0 +1,32 @@
+# The app's project plus the UI test, in a project of its own so the app's stays free of tests.
+# run.sh generates it.
+name: ClipletUITests
+include:
+  - ../../clipletIOS/project.yml
+
+targets:
+  Cliplet:
+    settings:
+      base: # XcodeGen doesn't move these along with the include
+        INFOPLIST_FILE: ../../clipletIOS/App/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ../../clipletIOS/App/Cliplet.entitlements
+    scheme:
+      testTargets: [UITests]
+  CopyToHistory:
+    settings:
+      base:
+        INFOPLIST_FILE: ../../clipletIOS/CopyToHistory/Info.plist
+        CODE_SIGN_ENTITLEMENTS: ../../clipletIOS/CopyToHistory/CopyToHistory.entitlements
+  UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies:
+      - target: Cliplet
+      - package: ClipletKit
+      - package: ClipletKit # the test plays the second device with it
+        product: ClipletCloud
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.matheusataide.cliplet.uitests

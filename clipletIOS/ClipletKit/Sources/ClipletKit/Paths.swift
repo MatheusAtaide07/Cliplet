@@ -45,6 +45,7 @@ public enum ClipletError: LocalizedError {
     case schemaMissing
     case noContent
     case invalidMediaPath
+    case noCurrentDevice
 
     public var errorDescription: String? {
         switch self {
@@ -52,6 +53,7 @@ public enum ClipletError: LocalizedError {
         case .schemaMissing: "schema.sql is missing from the ClipletKit bundle."
         case .noContent: "There was nothing to save."
         case .invalidMediaPath: "This entry points outside the media folder."
+        case .noCurrentDevice: "This device is missing from the database."
         }
     }
 }
