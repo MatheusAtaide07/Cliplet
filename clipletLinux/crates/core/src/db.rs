@@ -3,14 +3,16 @@
 
 use std::path::Path;
 
-use rusqlite::{OptionalExtension, params};
 
 use crate::classify::Kind;
 
-pub use rusqlite::{Connection, Error, Result, Transaction, TransactionBehavior};
+pub use rusqlite::{
+    Connection, Error, OptionalExtension, Result, Transaction, TransactionBehavior, params, types,
+};
 
 const SCHEMA_SQL: &str = include_str!("../schema.sql");
-const SCHEMA_VERSION: i64 = 1;
+/// 1: first schema. 2: `entries.remote_path` and the `cloud_project_url` setting (cloud sync).
+const SCHEMA_VERSION: i64 = 2;
 
 /// Opens (and creates, the first time) the database, with the per-connection pragmas set.
 pub fn open(path: &Path) -> Result<Connection> {
@@ -41,7 +43,7 @@ fn migrate(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     // Checked inside the write lock, so the daemon and the app can't both create the schema.
     let version: i64 = tx.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version < SCHEMA_VERSION {
+    if version == 0 {
         // The PRAGMAs at the top of the file are per connection and can't run inside a
         // transaction; `configure` already applied them.
         let ddl: String = SCHEMA_SQL
@@ -50,6 +52,17 @@ fn migrate(conn: &mut Connection) -> Result<()> {
             .collect::<Vec<_>>()
             .join("\n");
         tx.execute_batch(&ddl)?;
+    } else if version < SCHEMA_VERSION {
+        // Databases created by an older version: bring them to what schema.sql creates.
+        if version < 2 {
+            tx.execute_batch(
+                "ALTER TABLE entries ADD COLUMN remote_path TEXT;
+                 INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_project_url', '');",
+            )?;
+        }
+    }
+    // A newer schema (from a newer build) is left alone: changes only ever add to it.
+    if version < SCHEMA_VERSION {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     tx.commit()
@@ -61,6 +74,21 @@ pub fn setting_i64(conn: &Connection, key: &str, default: i64) -> i64 {
         .ok()
         .and_then(|v| v.trim().parse().ok())
         .unwrap_or(default)
+}
+
+/// Reads a text value from the `settings` table; `None` when missing.
+pub fn setting_str(conn: &Connection, key: &str) -> Result<Option<String>> {
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()
+}
+
+/// Inserts or replaces a value in the `settings` table.
+pub fn set_setting(conn: &Connection, key: &str, value: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        params![key, value],
+    )?;
+    Ok(())
 }
 
 /// Id of this device (the row with `is_current = 1`), created on first use.
@@ -195,6 +223,39 @@ mod tests {
         }
         let conn = open(&path).unwrap();
         assert!(find_by_hash(&conn, "h1").unwrap().is_some());
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn upgrades_a_version_1_database() {
+        let dir = std::env::temp_dir().join(format!("cliplet-test-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("cliplet.db");
+        {
+            // What version 1 created: the schema without the lines version 2 added.
+            let v1: String = SCHEMA_SQL
+                .lines()
+                .filter(|l| !l.contains("remote_path") && !l.contains("cloud_project_url"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&v1).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            let e = entry(&conn, "old", "kept");
+            insert_entry(&conn, &e, 1).unwrap();
+        }
+        let conn = open(&path).unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(version, SCHEMA_VERSION);
+        assert!(find_by_hash(&conn, "old").unwrap().is_some());
+        conn.execute("UPDATE entries SET remote_path = 'x.png'", []).unwrap();
+        assert_eq!(setting_str(&conn, "cloud_project_url").unwrap().as_deref(), Some(""));
+        set_setting(&conn, "cloud_project_url", "https://a.supabase.co").unwrap();
+        assert_eq!(
+            setting_str(&conn, "cloud_project_url").unwrap().as_deref(),
+            Some("https://a.supabase.co")
+        );
         drop(conn);
         std::fs::remove_dir_all(dir).unwrap();
     }

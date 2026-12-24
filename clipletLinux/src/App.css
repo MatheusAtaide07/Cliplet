@@ -1406,6 +1406,120 @@ code {
   word-break: break-all;
 }
 
+/* ---- Cloud sync ------------------------------------------------------------------------- */
+
+.url-input.input {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+.url-saved {
+  font-family: var(--mono);
+  word-break: break-all;
+}
+
+.steps {
+  margin: 0;
+  padding-left: 20px;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.steps li + li {
+  margin-top: 4px;
+}
+.steps .link-btn {
+  display: inline;
+}
+
+.sql-box {
+  position: relative;
+  margin-top: 8px;
+}
+.sql-text {
+  width: 100%;
+  height: 180px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+.sql-copy {
+  position: absolute;
+  top: 8px;
+  right: 18px;
+  background: var(--panel-2);
+}
+
+.sync-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--panel-2);
+}
+.sync-dot {
+  flex: none;
+  align-self: flex-start;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.sync-idle .sync-dot {
+  background: var(--green);
+}
+.sync-syncing .sync-dot {
+  background: var(--blue);
+  animation: sync-pulse 1s ease-in-out infinite alternate;
+}
+.sync-offline .sync-dot {
+  background: var(--violet);
+}
+.sync-error .sync-dot {
+  background: var(--red);
+}
+@keyframes sync-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
+.sync-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+.sync-message {
+  color: var(--red-ink);
+  overflow-wrap: anywhere;
+}
+.sync-offline .sync-message,
+.sync-not_configured .sync-message {
+  color: var(--muted);
+}
+
+.status-tag.downloading {
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+}
+.status-tag.remote {
+  background: var(--blue-soft);
+  color: var(--blue-ink);
+}
+.status-tag.failed {
+  background: var(--red-soft);
+  color: var(--red-ink);
+}
+
 /* ---- Scrollbars -------------------------------------------------------------------------- */
 
 ::-webkit-scrollbar {

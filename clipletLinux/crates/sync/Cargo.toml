@@ -1,0 +1,13 @@
+[package]
+name = "cliplet-sync"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cliplet-core = { path = "../core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Blocking HTTP client: the worker runs on its own thread, so no async runtime is needed.
+ureq = { version = "3", features = ["json"] }
+url = "2"
+uuid = { version = "1", features = ["v7"] }

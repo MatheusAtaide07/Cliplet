@@ -18,6 +18,10 @@
 //
 // Images are shown straight from `media/` through Tauri's asset protocol (`convertFileSrc` on
 // the JS side); only that folder is allowed, at startup in `run`.
+//
+// Cloud sync runs on its own thread (`cliplet_sync::worker`), with its own connection, while the
+// main window is open. Commands that give it something to do (Send to cloud, deleting a synced
+// entry, board changes) nudge it so it doesn't wait for its next 30 s pass.
 
 mod cloud_key;
 mod quick;
@@ -31,6 +35,12 @@ use cliplet_core::{
     now_ms, paths, retention,
     search::{self, EntryRow, SearchQuery},
 };
+use cliplet_sync::{
+    config,
+    engine::{self, Counts, Report},
+    worker::{self, Worker},
+};
+use serde::Serialize;
 use tauri::{Manager, State, WebviewWindowBuilder};
 use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
 
@@ -46,6 +56,23 @@ impl Db {
 
 fn err<E: ToString>(e: E) -> String {
     e.to_string()
+}
+
+/// The sync worker; `None` in the quick panel, which doesn't sync.
+struct CloudSync(Option<Worker>);
+
+impl CloudSync {
+    fn nudge(&self) {
+        if let Some(w) = &self.0 {
+            w.nudge();
+        }
+    }
+
+    fn reconfigure(&self) {
+        if let Some(w) = &self.0 {
+            w.reconfigure();
+        }
+    }
 }
 
 /// `invoke("db_path")`: which database file the UI is reading.
@@ -88,39 +115,71 @@ fn create_board(db: State<Db>, name: String, color: String) -> Result<Board, Str
 
 /// `invoke("update_board", { id, name, color })`.
 #[tauri::command]
-fn update_board(db: State<Db>, id: String, name: String, color: String) -> Result<Board, String> {
-    boards::update(&*db.lock()?, &id, &name, &color, now_ms()).map_err(err)
+fn update_board(
+    db: State<Db>,
+    sync: State<CloudSync>,
+    id: String,
+    name: String,
+    color: String,
+) -> Result<Board, String> {
+    let board = boards::update(&*db.lock()?, &id, &name, &color, now_ms()).map_err(err)?;
+    sync.nudge();
+    Ok(board)
 }
 
 /// `invoke("delete_board", { id })`. The board's entries stay in the history.
 #[tauri::command]
-fn delete_board(db: State<Db>, id: String) -> Result<bool, String> {
-    boards::delete(&*db.lock()?, &id).map_err(err)
+fn delete_board(db: State<Db>, sync: State<CloudSync>, id: String) -> Result<bool, String> {
+    let deleted = boards::delete(&*db.lock()?, &id).map_err(err)?;
+    sync.nudge();
+    Ok(deleted)
 }
 
 /// `invoke("add_to_board", { entryId, boardId })`.
 #[tauri::command]
-fn add_to_board(db: State<Db>, entry_id: String, board_id: String) -> Result<(), String> {
-    boards::add_entry(&*db.lock()?, &entry_id, &board_id, now_ms()).map_err(err)
+fn add_to_board(db: State<Db>, sync: State<CloudSync>, entry_id: String, board_id: String) -> Result<(), String> {
+    boards::add_entry(&*db.lock()?, &entry_id, &board_id, now_ms()).map_err(err)?;
+    sync.nudge();
+    Ok(())
 }
 
 /// `invoke("remove_from_board", { entryId, boardId })`.
 #[tauri::command]
-fn remove_from_board(db: State<Db>, entry_id: String, board_id: String) -> Result<(), String> {
-    boards::remove_entry(&*db.lock()?, &entry_id, &board_id).map_err(err)
+fn remove_from_board(
+    db: State<Db>,
+    sync: State<CloudSync>,
+    entry_id: String,
+    board_id: String,
+) -> Result<(), String> {
+    boards::remove_entry(&*db.lock()?, &entry_id, &board_id).map_err(err)?;
+    sync.nudge();
+    Ok(())
 }
 
-/// `invoke("delete_entry", { id })`: removes the entry and its media file.
+/// `invoke("delete_entry", { id })`: removes the entry and its media file. An entry that is in
+/// the cloud is deleted there too, by the sync worker.
 #[tauri::command]
-fn delete_entry(db: State<Db>, id: String) -> Result<bool, String> {
-    entries::delete(&*db.lock()?, &paths::data_dir(), &id).map_err(err)
+fn delete_entry(db: State<Db>, sync: State<CloudSync>, id: String) -> Result<bool, String> {
+    let deleted = entries::delete(&*db.lock()?, &paths::data_dir(), &id).map_err(err)?;
+    sync.nudge();
+    Ok(deleted)
 }
 
-/// `invoke("queue_upload", { id })`: the user chose to send this entry to the cloud. It is only
-/// marked `pending_upload` here; the sync worker that uploads it doesn't exist yet.
+/// `invoke("queue_upload", { id })`: the user chose to send this entry to the cloud. It is
+/// marked `pending_upload` and the sync worker uploads it.
 #[tauri::command]
-fn queue_upload(db: State<Db>, id: String) -> Result<bool, String> {
-    entries::queue_upload(&*db.lock()?, &id).map_err(err)
+fn queue_upload(db: State<Db>, sync: State<CloudSync>, id: String) -> Result<bool, String> {
+    let queued = entries::queue_upload(&*db.lock()?, &id).map_err(err)?;
+    sync.nudge();
+    Ok(queued)
+}
+
+/// `invoke("queue_download", { id })`: downloads the file of an entry that is only in the cloud.
+#[tauri::command]
+fn queue_download(db: State<Db>, sync: State<CloudSync>, id: String) -> Result<bool, String> {
+    let queued = entries::queue_download(&*db.lock()?, &id).map_err(err)?;
+    sync.nudge();
+    Ok(queued)
 }
 
 /// The clipboard offer for an entry: the exact stored bytes, so when the daemon sees the copy
@@ -210,16 +269,78 @@ async fn cloud_key_status() -> Result<cloud_key::KeyStatus, String> {
 /// to a private file instead).
 #[tauri::command]
 async fn set_cloud_key(
+    sync: State<'_, CloudSync>,
     key: String,
     allow_file: bool,
 ) -> Result<cloud_key::KeyStatus, cloud_key::SaveError> {
-    off_main(move || cloud_key::save(&key, allow_file)).await
+    let status = off_main(move || cloud_key::save(&key, allow_file)).await?;
+    sync.reconfigure();
+    Ok(status)
 }
 
-/// `invoke("remove_cloud_key")`.
+/// `invoke("remove_cloud_key")`. Syncing stops until a key is saved again.
 #[tauri::command]
-async fn remove_cloud_key() -> Result<cloud_key::KeyStatus, String> {
-    off_main(cloud_key::remove).await
+async fn remove_cloud_key(sync: State<'_, CloudSync>) -> Result<cloud_key::KeyStatus, String> {
+    let status = off_main(cloud_key::remove).await?;
+    sync.reconfigure();
+    Ok(status)
+}
+
+/// `invoke("get_cloud_url")`: the Supabase project URL, or null.
+#[tauri::command]
+fn get_cloud_url(db: State<Db>) -> Result<Option<String>, String> {
+    config::project_url(&*db.lock()?).map_err(err)
+}
+
+/// `invoke("set_cloud_url", { url })`: checks and saves the project URL (an empty string clears
+/// it). Returns it as saved, e.g. without a trailing slash.
+#[tauri::command]
+fn set_cloud_url(db: State<Db>, sync: State<CloudSync>, url: String) -> Result<String, String> {
+    let saved = config::set_project_url(&*db.lock()?, &url)?;
+    sync.reconfigure();
+    Ok(saved)
+}
+
+/// What Settings shows about the cloud sync.
+#[derive(Serialize)]
+struct SyncStatus {
+    state: worker::State,
+    message: Option<String>,
+    last_report: Option<Report>,
+    /// When the last pass finished, epoch ms.
+    last_sync_at: Option<i64>,
+    #[serde(flatten)]
+    counts: Counts,
+}
+
+/// `invoke("sync_status")`.
+#[tauri::command]
+fn sync_status(db: State<Db>, sync: State<CloudSync>) -> Result<SyncStatus, String> {
+    let conn = db.lock()?;
+    let counts = engine::counts(&conn).map_err(err)?;
+    let last_sync_at = engine::last_sync_at(&conn).map_err(err)?;
+    let (state, message, last_report) = match &sync.0 {
+        Some(w) => {
+            let s = w.status();
+            (s.state, s.message, s.last_report)
+        }
+        None => (worker::State::NotConfigured, None, None),
+    };
+    Ok(SyncStatus { state, message, last_report, last_sync_at, counts })
+}
+
+/// `invoke("sync_now")`: runs a pass now, retrying failed items.
+#[tauri::command]
+fn sync_now(sync: State<CloudSync>) {
+    if let Some(w) = &sync.0 {
+        w.sync_now();
+    }
+}
+
+/// `invoke("cloud_setup_sql")`: the SQL that prepares a Supabase project for Cliplet.
+#[tauri::command]
+fn cloud_setup_sql() -> &'static str {
+    cliplet_sync::SETUP_SQL
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -240,8 +361,14 @@ pub fn run() {
             // `cliplet --quick` (bound to a global shortcut in the desktop settings) opens only
             // the small "last 5 entries" panel; plain `cliplet` opens the main window.
             if std::env::args().skip(1).any(|a| a == "--quick") {
+                app.manage(CloudSync(None));
                 quick::open(app.handle())?;
             } else {
+                // A failure to start it only disables syncing; the history still works.
+                let worker = Worker::spawn(paths::db_path(), paths::data_dir(), Box::new(cloud_key::load))
+                    .inspect_err(|e| eprintln!("cloud sync disabled, cannot start its thread: {e}"))
+                    .ok();
+                app.manage(CloudSync(worker));
                 let config = app
                     .config()
                     .app
@@ -274,6 +401,7 @@ pub fn run() {
             remove_from_board,
             delete_entry,
             queue_upload,
+            queue_download,
             copy_entry,
             quick::quick_pick,
             quick::quick_close,
@@ -281,7 +409,12 @@ pub fn run() {
             set_retention_days,
             cloud_key_status,
             set_cloud_key,
-            remove_cloud_key
+            remove_cloud_key,
+            get_cloud_url,
+            set_cloud_url,
+            sync_status,
+            sync_now,
+            cloud_setup_sql
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

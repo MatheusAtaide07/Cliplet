@@ -26,6 +26,8 @@ export const api = {
   copyEntry: (id) => invoke("copy_entry", { id }),
   deleteEntry: (id) => invoke("delete_entry", { id }),
   queueUpload: (id) => invoke("queue_upload", { id }),
+  // Downloads the file of an entry that is only in the cloud.
+  queueDownload: (id) => invoke("queue_download", { id }),
 
   // Quick panel (`cliplet --quick`) only. quickPick hides the panel; the process exits once
   // something else is copied. quickClose exits right away.
@@ -40,6 +42,18 @@ export const api = {
   // allowFile: the user agreed to a private file because there is no system keyring.
   setCloudKey: (key, allowFile = false) => invoke("set_cloud_key", { key, allowFile }),
   removeCloudKey: () => invoke("remove_cloud_key"),
+
+  /** Supabase project URL, or null. setCloudUrl resolves with the URL as saved ("" clears it). */
+  getCloudUrl: () => invoke("get_cloud_url"),
+  setCloudUrl: (url) => invoke("set_cloud_url", { url }),
+  /**
+   * { state: not_configured | syncing | idle | offline | error, message, last_report,
+   *   last_sync_at, pending_uploads, pending_downloads, failed }
+   */
+  syncStatus: () => invoke("sync_status"),
+  // Runs a pass now and retries entries whose upload or download failed.
+  syncNow: () => invoke("sync_now"),
+  cloudSetupSql: () => invoke("cloud_setup_sql"),
 
   openLink: (url) => openUrl(url),
 };

@@ -40,6 +40,8 @@ pub struct EntryRow {
     pub created_at: i64,
     pub last_used_at: i64,
     pub sync_status: String,
+    /// Why the last upload or download of this entry failed, if it did.
+    pub sync_error: Option<String>,
     pub device_id: String,
     pub device_name: String,
     pub device_platform: String,
@@ -65,7 +67,8 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> rusqlite::Result<Vec<EntryR
                 e.file_name, e.mime_type, e.byte_size, e.created_at, e.last_used_at,
                 e.sync_status, e.device_id, d.name, d.platform,
                 (SELECT group_concat(eb.board_id, ',') FROM entry_boards eb
-                  WHERE eb.entry_id = e.id)
+                  WHERE eb.entry_id = e.id),
+                e.sync_error
            FROM entries e
            JOIN devices d ON d.id = e.device_id
           WHERE (?1 IS NULL OR e.seq IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?1))
@@ -95,6 +98,7 @@ pub fn search(conn: &Connection, q: &SearchQuery) -> rusqlite::Result<Vec<EntryR
                 created_at: r.get(8)?,
                 last_used_at: r.get(9)?,
                 sync_status: r.get(10)?,
+                sync_error: r.get(15)?,
                 device_id: r.get(11)?,
                 device_name: r.get(12)?,
                 device_platform: r.get(13)?,

@@ -131,7 +131,7 @@ export default function CloudKeyField({ notify }) {
             </div>
           )}
           <label className="field-label" htmlFor="cloud-key">
-            API key
+            Secret key
           </label>
           <div className="key-row">
             <div className="key-input">
@@ -145,7 +145,7 @@ export default function CloudKeyField({ notify }) {
                   setValue(e.target.value);
                   setError("");
                 }}
-                placeholder="Paste your cloud API key"
+                placeholder="sb_secret_..."
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"

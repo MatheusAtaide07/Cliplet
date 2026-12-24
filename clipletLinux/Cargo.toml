@@ -1,5 +1,5 @@
 [workspace]
-members = ["src-tauri", "crates/core", "crates/daemon"]
+members = ["src-tauri", "crates/core", "crates/daemon", "crates/sync"]
 resolver = "2"
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

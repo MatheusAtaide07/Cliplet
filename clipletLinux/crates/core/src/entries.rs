@@ -11,19 +11,43 @@ use crate::retention::{is_media_path, remove_media};
 
 /// Deletes an entry and its file in `media/`. Returns false if there was no such entry.
 /// The row goes first, so the database never points at a missing file.
+///
+/// An entry that is in the cloud (or may be: downloaded, or waiting to be) can't just vanish,
+/// or the next sync would bring it back: it becomes `pending_remote_delete`, hidden everywhere,
+/// with its content, file and boards removed right away. The sync worker deletes it in the cloud
+/// and then drops the row. An entry still waiting for its first upload is deleted here; if the
+/// worker was uploading it at that moment, it sees the row is gone and deletes the cloud copy.
 pub fn delete(conn: &Connection, data_dir: &Path, id: &str) -> rusqlite::Result<bool> {
-    let file: Option<Option<String>> = conn
-        .query_row("DELETE FROM entries WHERE id = ?1 RETURNING file_path", [id], |r| r.get(0))
+    let tx = conn.unchecked_transaction()?;
+    let row: Option<(String, Option<String>)> = tx
+        .query_row("SELECT sync_status, file_path FROM entries WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
         .optional()?;
-    match file {
-        None => Ok(false),
-        Some(path) => {
-            if let Some(rel) = path {
-                remove_media(data_dir, &rel);
-            }
-            Ok(true)
+    let Some((status, file)) = row else {
+        return Ok(false);
+    };
+    match status.as_str() {
+        "local_only" | "pending_upload" => {
+            tx.execute("DELETE FROM entries WHERE id = ?1", [id])?;
+        }
+        "pending_remote_delete" => return Ok(false),
+        _ => {
+            // Status first: the board-link triggers only flag cloud entries as dirty.
+            tx.execute(
+                "UPDATE entries SET sync_status = 'pending_remote_delete', text_content = NULL,
+                        file_path = NULL, thumbnail = NULL, dirty = 0, sync_error = NULL
+                  WHERE id = ?1",
+                [id],
+            )?;
+            tx.execute("DELETE FROM entry_boards WHERE entry_id = ?1", [id])?;
         }
     }
+    tx.commit()?;
+    if let Some(rel) = file {
+        remove_media(data_dir, &rel);
+    }
+    Ok(true)
 }
 
 /// Marks a local entry to be uploaded (linuxre.md, feature 8: nothing goes to the cloud unless
@@ -31,8 +55,18 @@ pub fn delete(conn: &Connection, data_dir: &Path, id: &str) -> rusqlite::Result<
 /// doesn't exist or is already queued or synced.
 pub fn queue_upload(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     Ok(conn.execute(
-        "UPDATE entries SET sync_status = 'pending_upload'
+        "UPDATE entries SET sync_status = 'pending_upload', sync_error = NULL
           WHERE id = ?1 AND sync_status = 'local_only'",
+        [id],
+    )? > 0)
+}
+
+/// Asks the sync worker to download the content of an entry that is only in the cloud (or
+/// whose download failed). Returns false when there is nothing to download.
+pub fn queue_download(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    Ok(conn.execute(
+        "UPDATE entries SET sync_status = 'pending_download', sync_error = NULL
+          WHERE id = ?1 AND sync_status IN ('remote_only', 'pending_download')",
         [id],
     )? > 0)
 }
@@ -152,6 +186,49 @@ mod tests {
             )
             .unwrap();
         assert_eq!((entry.as_str(), board.as_str()), ("pending_upload", "pending_upload"));
+    }
+
+    #[test]
+    fn deleting_a_cloud_entry_waits_for_the_worker() {
+        let conn = db::open_in_memory().unwrap();
+        let dir = TempDir::new("entries");
+        let rel = "media/pic.png";
+        fs::write(dir.0.join(rel), b"png").unwrap();
+        let e = add(&conn, Kind::Image, "pic", Some(rel), 1);
+        let b = boards::create(&conn, "B", "#FF0000", 0).unwrap();
+        boards::add_entry(&conn, &e, &b.id, 0).unwrap();
+        conn.execute("UPDATE entries SET sync_status = 'synced', dirty = 0", []).unwrap();
+
+        assert!(delete(&conn, &dir.0, &e).unwrap());
+        let (status, path, dirty): (String, Option<String>, i64) = conn
+            .query_row("SELECT sync_status, file_path, dirty FROM entries", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((status.as_str(), path, dirty), ("pending_remote_delete", None, 0));
+        assert!(!dir.0.join(rel).exists());
+        assert_eq!(boards::list(&conn).unwrap()[0].entry_count, 0);
+        // Already on its way out: a second delete changes nothing.
+        assert!(!delete(&conn, &dir.0, &e).unwrap());
+    }
+
+    #[test]
+    fn queue_download_only_for_cloud_only_entries() {
+        let conn = db::open_in_memory().unwrap();
+        let e = add(&conn, Kind::Text, "x", None, 1);
+        assert!(!queue_download(&conn, &e).unwrap());
+        conn.execute(
+            "UPDATE entries SET sync_status = 'remote_only', text_content = NULL, sync_error = 'x'",
+            [],
+        )
+        .unwrap();
+        assert!(queue_download(&conn, &e).unwrap());
+        let (status, error): (String, Option<String>) = conn
+            .query_row("SELECT sync_status, sync_error FROM entries", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!((status.as_str(), error), ("pending_download", None));
     }
 
     #[test]

@@ -15,6 +15,7 @@ function EntryRow({
   onCopy,
   onDelete,
   onUpload,
+  onDownload,
   onToggleBoard,
   onNewBoard,
   onOpenLink,
@@ -27,9 +28,10 @@ function EntryRow({
   }, [selected]);
 
   const entryBoards = boards.filter((b) => entry.board_ids.includes(b.id));
-  const queued = entry.sync_status === "pending_upload";
-  const synced = entry.sync_status === "synced";
-  const isLocal = entry.sync_status === "local_only";
+  const status = entry.sync_status;
+  const failed = Boolean(entry.sync_error);
+  const isLocal = status === "local_only";
+  const cloudOnly = status === "remote_only";
 
   return (
     <li
@@ -59,18 +61,7 @@ function EntryRow({
               {b.name}
             </span>
           ))}
-          {queued && (
-            <span className="status-tag queued" title="Waiting for the cloud sync to upload it">
-              <Icon name="cloudUp" size={13} />
-              Queued
-            </span>
-          )}
-          {synced && (
-            <span className="status-tag synced">
-              <Icon name="cloudCheck" size={13} />
-              In cloud
-            </span>
-          )}
+          <SyncTag status={status} failed={failed} error={entry.sync_error} />
         </div>
       </div>
 
@@ -119,6 +110,16 @@ function EntryRow({
             <Icon name="cloudUp" />
           </button>
         )}
+        {cloudOnly && (
+          <button
+            className="icon-btn tint-blue"
+            onClick={() => onDownload(entry)}
+            title="Download to this computer"
+            aria-label="Download to this computer"
+          >
+            <Icon name="cloudDown" />
+          </button>
+        )}
         <button
           className={`icon-btn tint-red${armedDelete ? " armed" : ""}`}
           onClick={() => onDelete(entry)}
@@ -135,6 +136,58 @@ function EntryRow({
       </div>
     </li>
   );
+}
+
+/** Where the entry is in the cloud sync. Nothing for entries that never leave this computer. */
+function SyncTag({ status, failed, error }) {
+  if (failed && status === "pending_upload") {
+    return (
+      <span className="status-tag failed" title={error}>
+        <Icon name="alert" size={13} />
+        Upload failed
+      </span>
+    );
+  }
+  if (failed && status === "remote_only") {
+    return (
+      <span className="status-tag failed" title={error}>
+        <Icon name="alert" size={13} />
+        Download failed
+      </span>
+    );
+  }
+  switch (status) {
+    case "pending_upload":
+      return (
+        <span className="status-tag queued" title="Waiting for the cloud sync to upload it">
+          <Icon name="cloudUp" size={13} />
+          Queued
+        </span>
+      );
+    case "synced":
+      return (
+        <span className="status-tag synced">
+          <Icon name="cloudCheck" size={13} />
+          In cloud
+        </span>
+      );
+    case "pending_download":
+      return (
+        <span className="status-tag downloading" title="Being downloaded from the cloud">
+          <Icon name="cloudDown" size={13} />
+          Downloading
+        </span>
+      );
+    case "remote_only":
+      return (
+        <span className="status-tag remote" title="Large file: download it to copy it">
+          <Icon name="cloudDown" size={13} />
+          Cloud only
+        </span>
+      );
+    default:
+      return null;
+  }
 }
 
 export function Preview({ entry, dataDir }) {

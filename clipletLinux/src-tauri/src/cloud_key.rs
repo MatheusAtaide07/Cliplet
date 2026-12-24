@@ -3,7 +3,7 @@
 //! It is a credential, so it is kept in the desktop's secret store (Secret Service: KWallet on
 //! KDE, GNOME Keyring elsewhere), never in the SQLite file. The UI can save or remove it but
 //! never reads it back: it only learns whether a key is saved, where, and its last characters.
-//! The sync code will read it here with [`load`].
+//! The sync worker reads it here with [`load`].
 //!
 //! Some setups have no Secret Service provider at all (a bare Sway or Hyprland, for example).
 //! There, and only if the user agrees in Settings, the key goes to a file only they can read:
@@ -338,8 +338,7 @@ impl<S: SecretStore> Store<S> {
     }
 }
 
-/// The saved key, if any. For the sync code; not exposed to the UI.
-#[allow(dead_code)]
+/// The saved key, if any. For the sync worker; not exposed to the UI.
 pub fn load() -> Result<Option<String>, String> {
     Ok(system().find().map_err(String::from)?.key)
 }

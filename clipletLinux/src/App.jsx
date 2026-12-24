@@ -9,8 +9,8 @@
 //   api.search(query)  ->  invoke("search_entries", { query })  ->  Tauri IPC
 //                      ->  SQL on ~/.local/share/cliplet/cliplet.db  ->  rows as JS objects
 //
-// The capture daemon writes to the same file from another process. React isn't told about new
-// rows, so the list (and the boards and devices) is re-fetched every 2 seconds.
+// The capture daemon and the cloud sync worker write to the same file. React isn't told about
+// new rows, so the list (and the boards and devices) is re-fetched every 2 seconds.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
@@ -128,6 +128,17 @@ export default function App() {
 
   const copy = useCallback(
     async (entry) => {
+      // Received from another computer, file not here yet.
+      if (entry.sync_status === "remote_only" || entry.sync_status === "pending_download") {
+        try {
+          await api.queueDownload(entry.id);
+          notify("Downloading from the cloud. Copy it again when it's done.");
+          load();
+        } catch (e) {
+          fail(e);
+        }
+        return;
+      }
       try {
         await api.copyEntry(entry.id);
         notify("Copied to clipboard");
@@ -165,7 +176,25 @@ export default function App() {
     async (entry) => {
       try {
         await api.queueUpload(entry.id);
-        notify("Queued for upload to the cloud");
+        const status = await api.syncStatus().catch(() => null);
+        notify(
+          status?.state === "not_configured"
+            ? "Queued. Connect your Supabase project in Settings to upload it."
+            : "Queued for upload to the cloud",
+        );
+        load();
+      } catch (e) {
+        fail(e);
+      }
+    },
+    [load, notify, fail],
+  );
+
+  const download = useCallback(
+    async (entry) => {
+      try {
+        await api.queueDownload(entry.id);
+        notify("Downloading from the cloud");
         load();
       } catch (e) {
         fail(e);
@@ -383,6 +412,7 @@ export default function App() {
                 onCopy={copy}
                 onDelete={remove}
                 onUpload={upload}
+                onDownload={download}
                 onToggleBoard={toggleBoard}
                 onNewBoard={newBoardFor}
                 onOpenLink={openLink}

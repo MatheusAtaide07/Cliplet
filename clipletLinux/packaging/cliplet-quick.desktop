@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Cliplet Quick Paste
+Comment=Pick one of the last 5 copied entries
+# Change to the full path of the binary when it isn't on $PATH (e.g. a dev build under
+# src-tauri/target/debug/cliplet).
+Exec=cliplet --quick
+Icon=edit-paste
+Terminal=false
+NoDisplay=false
+Categories=Utility;
+StartupNotify=false
+X-KDE-Shortcuts=Meta+Shift+V

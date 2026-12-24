@@ -95,9 +95,30 @@ pub fn update(conn: &Connection, id: &str, name: &str, color: &str, now_ms: i64)
     get(conn, id)
 }
 
-/// Deletes a board. Its entries stay in the history (only the links go, by cascade).
+/// Deletes a board. Its entries stay in the history (only the links go).
+///
+/// A board that is in the cloud becomes `pending_remote_delete` (hidden from [`list`]) until the
+/// sync worker has deleted it there; its links go now, which flags the cloud entries in it to
+/// upload their new board list. Any other board is deleted here (the links by cascade).
 pub fn delete(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
-    Ok(conn.execute("DELETE FROM boards WHERE id = ?1", [id])? > 0)
+    let tx = conn.unchecked_transaction()?;
+    let status: Option<String> = tx
+        .query_row("SELECT sync_status FROM boards WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?;
+    let deleted = match status.as_deref() {
+        None | Some("pending_remote_delete") => false,
+        Some("synced") => {
+            tx.execute(
+                "UPDATE boards SET sync_status = 'pending_remote_delete', dirty = 0 WHERE id = ?1",
+                [id],
+            )?;
+            tx.execute("DELETE FROM entry_boards WHERE board_id = ?1", [id])?;
+            true
+        }
+        Some(_) => tx.execute("DELETE FROM boards WHERE id = ?1", [id])? > 0,
+    };
+    tx.commit()?;
+    Ok(deleted)
 }
 
 /// Puts an entry in a board (no-op if it is already there).
@@ -183,6 +204,29 @@ mod tests {
             )
             .unwrap();
         assert_eq!((links, entries), (0, 1));
+    }
+
+    #[test]
+    fn deleting_a_cloud_board_waits_for_the_worker() {
+        let conn = db::open_in_memory().unwrap();
+        let e = add(&conn, Kind::Text, "hello", None, 1);
+        let b = create(&conn, "Work", "#3B82F6", 0).unwrap();
+        add_entry(&conn, &e, &b.id, 5).unwrap();
+        conn.execute("UPDATE boards SET sync_status = 'synced', dirty = 0", []).unwrap();
+        conn.execute("UPDATE entries SET sync_status = 'synced', dirty = 0", []).unwrap();
+
+        assert!(delete(&conn, &b.id).unwrap());
+        assert!(list(&conn).unwrap().is_empty());
+        let (status, links, dirty): (String, i64, i64) = conn
+            .query_row(
+                "SELECT (SELECT sync_status FROM boards), (SELECT count(*) FROM entry_boards),
+                        (SELECT dirty FROM entries)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!((status.as_str(), links, dirty), ("pending_remote_delete", 0, 1));
+        assert!(!delete(&conn, &b.id).unwrap());
     }
 
     #[test]
