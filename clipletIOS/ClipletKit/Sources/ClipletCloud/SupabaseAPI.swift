@@ -1,193 +1,181 @@
 import Foundation
 
+/// Why a call to the cloud failed, sorted by what the sync does about it.
+/// The same categories as `RemoteError` in clipletLinux/crates/sync/src/remote.rs.
 public enum CloudError: LocalizedError, Equatable {
-    /// The device's token doesn't work (any more): it was removed from the space.
-    case notAuthorized
-    /// No answer from the server; worth trying again later.
+    /// Couldn't reach the server, or it failed (5xx, 429): try again later.
     case unreachable(String)
-    /// The server refused the request.
-    case refused(status: Int, code: String?, message: String)
-    case tooLarge
-    case badResponse
+    /// The key was refused. Nothing works until the user fixes it.
+    case auth(String)
+    /// The tables or the bucket are missing: the user has to run setup.sql.
+    case setup(String)
+    /// This one request was refused (bad data, file too large…). Only its item failed.
+    case rejected(String)
     case notConnected
 
     public var errorDescription: String? {
         switch self {
-        case .notAuthorized: "This device was removed from the space."
-        case .unreachable(let why): "Couldn't reach the cloud: \(why)"
-        case .refused(404, "PGRST202", _), .refused(404, "PGRST205", _), .refused(404, "42P01", _):
-            "The Cliplet tables are missing from this Supabase project. Run the SQL files in development/supabase/migrations first."
-        case .refused(let status, _, let message): "The cloud refused the request: \(message) (\(status))"
-        case .tooLarge: "The file is larger than this Supabase project accepts."
-        case .badResponse: "The cloud sent an answer Cliplet doesn't understand."
-        case .notConnected: "This device isn't connected to a cloud space."
-        }
-    }
-
-    /// Trying the same request again later can work.
-    var isTemporary: Bool {
-        switch self {
-        case .unreachable: true
-        case .refused(let status, _, _): status >= 500 || status == 408 || status == 429
-        default: false
+        case .unreachable(let m), .auth(let m), .setup(let m), .rejected(let m): m
+        case .notConnected: "This device isn't connected to a Supabase project."
         }
     }
 }
 
-/// The few Supabase calls the sync needs, over plain HTTPS.
+// MARK: - Rows. Null is sent as null, like the Linux app does; the server fills in `server_seq`.
+
+struct RemoteDevice: Codable, Equatable, Sendable {
+    var id, name, platform: String
+    var revoked_at: Int64?
+    var server_seq: Int64 = 0
+
+    func encode(to encoder: Encoder) throws { // only what this device may set
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(platform, forKey: .platform)
+    }
+}
+
+struct RemoteBoard: Codable, Equatable, Sendable {
+    var id, name, color: String
+    var position: Double
+    var created_at, updated_at: Int64
+    var deleted_at: Int64?
+    var server_seq: Int64 = 0
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(color, forKey: .color)
+        try c.encode(position, forKey: .position)
+        try c.encode(created_at, forKey: .created_at)
+        try c.encode(updated_at, forKey: .updated_at)
+        try c.encode(deleted_at, forKey: .deleted_at)
+    }
+}
+
+/// Exactly one of `text_content` / `storage_path` is set, except on deleted rows.
+struct RemoteEntry: Codable, Equatable, Sendable {
+    var id, device_id, kind, source: String
+    var created_at, last_used_at: Int64
+    var content_hash: String
+    var preview_text, text_content: String?
+    /// Object name in the bucket.
+    var storage_path: String?
+    var file_name, mime_type: String?
+    var byte_size: Int64
+    var board_ids: [String]
+    var deleted_at: Int64?
+    var server_seq: Int64 = 0
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(device_id, forKey: .device_id)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(source, forKey: .source)
+        try c.encode(created_at, forKey: .created_at)
+        try c.encode(last_used_at, forKey: .last_used_at)
+        try c.encode(content_hash, forKey: .content_hash)
+        try c.encode(preview_text, forKey: .preview_text)
+        try c.encode(text_content, forKey: .text_content)
+        try c.encode(storage_path, forKey: .storage_path)
+        try c.encode(file_name, forKey: .file_name)
+        try c.encode(mime_type, forKey: .mime_type)
+        try c.encode(byte_size, forKey: .byte_size)
+        try c.encode(board_ids, forKey: .board_ids)
+        try c.encode(deleted_at, forKey: .deleted_at)
+    }
+}
+
+/// The fields of an entry that change after it is uploaded.
+struct EntryPatch: Encodable, Sendable {
+    var last_used_at: Int64
+    var board_ids: [String]
+}
+
+/// Supabase's HTTP APIs: PostgREST for the tables clipletLinux/crates/sync/setup.sql creates, and
+/// Storage for files. The same calls as clipletLinux/crates/sync/src/supabase.rs.
+///
+/// The key goes in the `apikey` header. Legacy keys (JWTs, `eyJ…`) also go in `Authorization`;
+/// the newer `sb_secret_…` ones must not.
 struct SupabaseAPI: Sendable {
-    let project: ProjectConfig
-    let token: String?
+    static let bucket = "cliplet-media"
+    let config: CloudConfig
     let session: URLSession
 
     static func makeSession() -> URLSession {
         let config = URLSessionConfiguration.ephemeral // nothing cached on disk
-        config.timeoutIntervalForRequest = 30
-        config.timeoutIntervalForResource = 600
+        config.timeoutIntervalForRequest = 60 // without any data moving
+        config.timeoutIntervalForResource = 60 * 60
+        config.httpAdditionalHeaders = ["User-Agent": "cliplet-ios"] // secret keys refuse browsers
         return URLSession(configuration: config)
     }
 
-    private func url(_ path: String, _ query: [(String, String)] = []) throws -> URL {
-        guard var parts = URLComponents(string: project.url.absoluteString + path) else { throw CloudError.badResponse }
-        if !query.isEmpty {
-            // "+" would be read as a space by the server.
-            var allowed = CharacterSet.urlQueryAllowed
-            allowed.remove(charactersIn: "+&=;")
-            parts.percentEncodedQuery = query.map { k, v in
-                "\(k)=\(v.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")"
-            }.joined(separator: "&")
+    /// Fails with `.setup` when the tables or the bucket are missing.
+    func checkSetup() async throws {
+        for table in Table.allCases {
+            _ = try await send(request("GET", rest(table, [("select", "id"), ("limit", "1")])), .rest)
         }
-        guard let url = parts.url else { throw CloudError.badResponse }
-        return url
+        _ = try await send(request("GET", url("/storage/v1/bucket/\(Self.bucket)")), .bucket)
     }
 
-    private func request(_ method: String, _ url: URL) -> URLRequest {
-        var r = URLRequest(url: url)
-        r.httpMethod = method
-        r.setValue(project.apiKey, forHTTPHeaderField: "apikey")
-        if let token { r.setValue(token, forHTTPHeaderField: "x-device-token") }
-        return r
+    // MARK: Tables
+
+    enum Table: String, CaseIterable {
+        case devices = "cliplet_devices", boards = "cliplet_boards", entries = "cliplet_entries"
     }
 
-    private func check(_ data: Data, _ response: URLResponse) throws {
-        guard let http = response as? HTTPURLResponse else { throw CloudError.badResponse }
-        if (200..<300).contains(http.statusCode) { return }
-        struct Body: Decodable { var code: String?; var message: String?; var statusCode: String? }
-        let body = try? JSONDecoder().decode(Body.self, from: data)
-        if body?.message == "device not authorized" { throw CloudError.notAuthorized }
-        // Storage reports some errors as a 400 with the real status inside.
-        if http.statusCode == 413 || body?.statusCode == "413" { throw CloudError.tooLarge }
-        throw CloudError.refused(status: http.statusCode, code: body?.code,
-                                 message: body?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+    /// Rows with `server_seq` above `seq`, oldest change first.
+    func rows<T: Decodable>(_ table: Table, after seq: Int64, limit: Int) async throws -> [T] {
+        try decode(await send(request("GET", rest(table, [
+            ("select", "*"), ("server_seq", "gt.\(seq)"), ("order", "server_seq.asc"), ("limit", "\(limit)"),
+        ])), .rest))
     }
 
-    private func send(_ r: URLRequest) async throws -> Data {
-        let data: Data, response: URLResponse
-        do {
-            (data, response) = try await session.data(for: r)
-        } catch let e as URLError where e.code != .cancelled {
-            throw CloudError.unreachable(e.localizedDescription)
-        }
-        try check(data, response)
-        return data
+    func device(id: String) async throws -> RemoteDevice? {
+        let rows: [RemoteDevice] = try decode(await send(
+            request("GET", rest(.devices, [("select", "*"), ("id", "eq.\(id)")])), .rest))
+        return rows.first
     }
 
-    private func decode<T: Decodable>(_: T.Type, _ data: Data) throws -> T {
-        do { return try JSONDecoder().decode(T.self, from: data) } catch { throw CloudError.badResponse }
+    /// Inserts or updates by id. Returns the row as stored, which may be a tombstone if another
+    /// device deleted it first.
+    func upsert<T: Codable>(_ table: Table, _ row: T) async throws -> T {
+        var r = try request("POST", rest(table, [("on_conflict", "id")]), json: row)
+        r.setValue("resolution=merge-duplicates,return=representation", forHTTPHeaderField: "Prefer")
+        let rows: [T] = try decode(await send(r, .rest))
+        guard let stored = rows.first else { throw CloudError.rejected("The server returned no row.") }
+        return stored
     }
 
-    // MARK: PostgREST
-
-    func select<T: Decodable>(_ table: String, _ query: [(String, String)]) async throws -> [T] {
-        try decode([T].self, await send(request("GET", url("/rest/v1/\(table)", query))))
+    /// Changes an uploaded entry. Nil when there is no such row.
+    func patch<T: Encodable>(entry id: String, _ values: T) async throws -> RemoteEntry? {
+        var r = try request("PATCH", rest(.entries, [("id", "eq.\(id)")]), json: values)
+        r.setValue("return=representation", forHTTPHeaderField: "Prefer")
+        let rows: [RemoteEntry] = try decode(await send(r, .rest))
+        return rows.first
     }
 
-    private struct Seq: Decodable { var server_seq: Int64 }
+    // MARK: Files
 
-    /// Inserts a row unless its id is already there (a retry after a lost answer). Returns the
-    /// new `server_seq`, or nil if the row existed.
-    func insert<T: Encodable>(_ table: String, _ row: T) async throws -> Int64? {
-        var r = request("POST", try url("/rest/v1/\(table)", [("select", "server_seq")]))
-        r.setValue("application/json", forHTTPHeaderField: "content-type")
-        r.setValue("resolution=ignore-duplicates,return=representation", forHTTPHeaderField: "prefer")
-        r.httpBody = try JSONEncoder().encode(row)
-        return try decode([Seq].self, await send(r)).first?.server_seq
-    }
-
-    func update<T: Encodable>(_ table: String, id: String, _ values: T) async throws {
-        var r = request("PATCH", try url("/rest/v1/\(table)", [("id", "eq.\(id)")]))
-        r.setValue("application/json", forHTTPHeaderField: "content-type")
-        r.setValue("return=minimal", forHTTPHeaderField: "prefer")
-        r.httpBody = try JSONEncoder().encode(values)
-        _ = try await send(r)
-    }
-
-    struct NoArguments: Encodable {}
-
-    @discardableResult
-    func rpc<A: Encodable>(_ name: String, _ arguments: A = NoArguments()) async throws -> Data {
-        var r = request("POST", try url("/rest/v1/rpc/\(name)"))
-        r.setValue("application/json", forHTTPHeaderField: "content-type")
-        r.httpBody = try JSONEncoder().encode(arguments)
-        return try await send(r)
-    }
-
-    func rpc<A: Encodable, T: Decodable>(_ name: String, _ arguments: A, returning: T.Type) async throws -> T {
-        try decode(T.self, await rpc(name, arguments))
-    }
-
-    // MARK: Files, through the "media" Edge Function
-
-    private struct MediaRequest: Encodable { var action: String; var entry_id: String? }
-    private struct MediaLink: Decodable { var path: String }
-
-    private func media(_ action: String, _ id: String? = nil) async throws -> Data {
-        var r = request("POST", try url("/functions/v1/media"))
-        r.setValue("application/json", forHTTPHeaderField: "content-type")
-        r.httpBody = try JSONEncoder().encode(MediaRequest(action: action, entry_id: id))
-        return try await send(r)
-    }
-
-    /// A signed link, always on the project's own host.
-    private func link(_ data: Data) throws -> URL {
-        let path = try decode(MediaLink.self, data).path
-        guard path.hasPrefix("/storage/v1/"), let url = URL(string: project.url.absoluteString + path)
-        else { throw CloudError.badResponse }
-        return url
-    }
-
-    /// Uploads an encrypted file. A 409 means an earlier try got through.
-    func upload(_ file: URL, entryId: String) async throws {
-        let target: URL
-        do {
-            target = try link(await media("upload_url", entryId))
-        } catch CloudError.refused(409, _, _) {
-            return
-        }
-        var r = URLRequest(url: target)
-        r.httpMethod = "PUT"
-        r.setValue("application/octet-stream", forHTTPHeaderField: "content-type")
+    /// Uploads a file to the bucket, replacing any object with that name.
+    func putObject(_ name: String, file: URL, mimeType: String) async throws {
+        var r = try request("POST", object(name))
         r.setValue("true", forHTTPHeaderField: "x-upsert")
-        let data: Data, response: URLResponse
-        do {
-            (data, response) = try await session.upload(for: r, fromFile: file)
-        } catch let e as URLError where e.code != .cancelled {
-            throw CloudError.unreachable(e.localizedDescription)
-        }
-        try check(data, response)
+        r.setValue(mimeType, forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await reach { try await session.upload(for: r, fromFile: file) }
+        try check(data, response, .object)
     }
 
-    /// Downloads an encrypted file to a temporary location the caller deletes.
-    func download(entryId: String) async throws -> URL {
-        let source = try link(await media("download_url", entryId))
-        let file: URL, response: URLResponse
+    /// Downloads an object to a temporary file, which the caller moves or deletes.
+    func getObject(_ name: String) async throws -> URL {
+        let r = try request("GET", object(name))
+        let (file, response) = try await reach { try await session.download(for: r) }
         do {
-            (file, response) = try await session.download(from: source)
-        } catch let e as URLError where e.code != .cancelled {
-            throw CloudError.unreachable(e.localizedDescription)
-        }
-        do {
-            try check(Data(), response)
+            let failed = (response as? HTTPURLResponse).map { !(200..<300).contains($0.statusCode) } ?? true
+            try check(failed ? (try? Data(contentsOf: file)) ?? Data() : Data(), response, .object)
             return file
         } catch {
             try? FileManager.default.removeItem(at: file)
@@ -195,87 +183,124 @@ struct SupabaseAPI: Sendable {
         }
     }
 
-    func collectGarbage() async throws { _ = try await media("gc") }
-}
-
-// MARK: - Wire types
-
-/// `bytea` in PostgREST's JSON: `\x` and hex, both ways.
-struct Bytea: Codable, Equatable, Sendable {
-    var data: Data
-
-    init(_ data: Data) { self.data = data }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        let text = try c.decode(String.self)
-        func nibble(_ c: UInt8) -> UInt8? {
-            switch c {
-            case 48...57: c - 48
-            case 97...102: c - 87
-            case 65...70: c - 55
-            default: nil
-            }
-        }
-        let hex = Array(text.utf8)
-        guard hex.count % 2 == 0, hex.starts(with: [92, 120]) else {
-            throw DecodingError.dataCorruptedError(in: c, debugDescription: "not bytea")
-        }
-        var out = Data(capacity: hex.count / 2)
-        for i in stride(from: 2, to: hex.count, by: 2) {
-            guard let hi = nibble(hex[i]), let lo = nibble(hex[i + 1]) else {
-                throw DecodingError.dataCorruptedError(in: c, debugDescription: "not hex")
-            }
-            out.append(hi << 4 | lo)
-        }
-        data = out
+    /// Deleting an object that isn't there succeeds.
+    func deleteObject(_ name: String) async throws {
+        do {
+            _ = try await send(request("DELETE", object(name)), .object)
+        } catch CloudError.rejected(let m) where Self.isNotFound(m) {}
     }
 
-    func encode(to encoder: Encoder) throws {
-        let digits = Array("0123456789abcdef".utf8)
-        var out: [UInt8] = [92, 120]
-        out.reserveCapacity(2 + data.count * 2)
-        for b in data {
-            out.append(digits[Int(b >> 4)])
-            out.append(digits[Int(b & 15)])
+    // MARK: Requests
+
+    private func url(_ path: String, _ query: [(String, String)] = []) throws -> URL {
+        var text = config.url + path
+        if !query.isEmpty {
+            var allowed = CharacterSet.urlQueryAllowed
+            allowed.remove(charactersIn: "+&=;") // "+" would be read as a space
+            text += "?" + query.map { "\($0)=\($1.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }
+                .joined(separator: "&")
         }
-        var c = encoder.singleValueContainer()
-        try c.encode(String(decoding: out, as: UTF8.self))
-    }
-}
-
-/// `timestamptz` as epoch milliseconds, the unit of the local database. Postgres prints 0 to 6
-/// fraction digits, which `ISO8601DateFormatter` doesn't take.
-struct Timestamp: Codable, Equatable, Sendable {
-    var ms: Int64
-
-    init(ms: Int64) { self.ms = ms }
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        let text = try c.decode(String.self)
-        guard let ms = Self.parse(text) else {
-            throw DecodingError.dataCorruptedError(in: c, debugDescription: "not a timestamp: \(text)")
-        }
-        self.ms = ms
+        guard let url = URL(string: text) else { throw CloudError.rejected("Invalid address: \(path)") }
+        return url
     }
 
-    static func parse(_ text: String) -> Int64? {
-        var text = text, fraction: Int64 = 0
-        if let dot = text.firstIndex(of: ".") {
-            let digits = text[text.index(after: dot)...].prefix(while: \.isNumber)
-            guard let value = Int64((digits + "000").prefix(3)) else { return nil }
-            fraction = value
-            text.removeSubrange(dot..<digits.endIndex)
-        }
-        guard let date = ISO8601DateFormatter().date(from: text) else { return nil }
-        return Int64(date.timeIntervalSince1970) * 1000 + fraction
+    private func rest(_ table: Table, _ query: [(String, String)]) throws -> URL {
+        try url("/rest/v1/\(table.rawValue)", query)
     }
 
-    func encode(to encoder: Encoder) throws {
-        // Written by hand: going through a floating-point Date could lose a millisecond.
-        let seconds = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(ms / 1000)))
-        var c = encoder.singleValueContainer()
-        try c.encode(seconds.dropLast() + String(format: ".%03dZ", ms % 1000)) // "…:28Z" -> "…:28.776Z"
+    private func object(_ name: String) throws -> URL {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._")
+        return try url("/storage/v1/object/\(Self.bucket)/" + (name.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""))
+    }
+
+    private func request(_ method: String, _ url: URL) -> URLRequest {
+        var r = URLRequest(url: url)
+        r.httpMethod = method
+        r.setValue(config.key, forHTTPHeaderField: "apikey")
+        if config.key.hasPrefix("eyJ") { r.setValue("Bearer \(config.key)", forHTTPHeaderField: "Authorization") }
+        return r
+    }
+
+    private func request<T: Encodable>(_ method: String, _ url: URL, json: T) throws -> URLRequest {
+        var r = request(method, url)
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try JSONEncoder().encode(json)
+        return r
+    }
+
+    private func reach<T>(_ call: () async throws -> T) async throws -> T {
+        do {
+            return try await call()
+        } catch let e as URLError where e.code == .cancelled {
+            throw CancellationError()
+        } catch let e as URLError {
+            throw CloudError.unreachable("Can't reach Supabase: \(e.localizedDescription)")
+        }
+    }
+
+    private func send(_ r: URLRequest, _ what: What) async throws -> Data {
+        let (data, response) = try await reach { try await session.data(for: r) }
+        try check(data, response, what)
+        return data
+    }
+
+    private func decode<T: Decodable>(_ data: Data) throws -> [T] {
+        do {
+            return try JSONDecoder().decode([T].self, from: data)
+        } catch {
+            throw CloudError.unreachable("Unexpected answer from Supabase.")
+        }
+    }
+
+    // MARK: Errors
+
+    /// Which API answered, to word the errors.
+    enum What { case rest, bucket, object }
+
+    private func check(_ data: Data, _ response: URLResponse, _ what: What) throws {
+        guard let status = (response as? HTTPURLResponse)?.statusCode else {
+            throw CloudError.unreachable("Unexpected answer from Supabase.")
+        }
+        if !(200..<300).contains(status) { throw Self.classify(status, data, what) }
+    }
+
+    /// PostgREST answers `{ code, message }`; Storage answers `{ statusCode, error, message }`,
+    /// sometimes with HTTP 400 for a missing object.
+    static func classify(_ status: Int, _ body: Data, _ what: What) -> CloudError {
+        let json = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] ?? [:]
+        func field(_ k: String) -> String { json[k] as? String ?? "" }
+        let code = field("code")
+        var message = field("message")
+        if message.isEmpty { message = String(String(decoding: body, as: UTF8.self).prefix(300)) }
+        let detail = message.isEmpty ? "HTTP \(status)" : "\(message) (HTTP \(status))"
+        let run = "Run Cliplet's setup SQL (clipletLinux/crates/sync/setup.sql) in the project's SQL Editor."
+
+        if status == 408 || status == 429 || status >= 500 {
+            return .unreachable("Supabase isn't answering: \(detail)")
+        }
+        switch what {
+        case .rest where ["PGRST205", "PGRST202", "42P01", "42883"].contains(code):
+            return .setup("The Cliplet tables are missing from this project. \(run)")
+        case .rest where code == "42501" || status == 403:
+            return .auth("This key can't use the Cliplet tables: \(detail). Use the project's secret key (sb_secret_…), and run the setup SQL again if it already is.")
+        case _ where status == 401:
+            return .auth("Supabase refused the key: \(detail). Use the project's secret key (sb_secret_…).")
+        case .bucket where status == 403, .object where status == 403:
+            return .auth("This key can't use the project's file storage: \(detail). Use the secret key.")
+        case .bucket:
+            return .setup("The \(bucket) storage bucket is missing. \(run)")
+        case .object where (field("error") + message).lowercased().contains("bucket"):
+            return .setup("The \(bucket) storage bucket is missing. \(run)")
+        case _ where status == 413 || field("statusCode") == "413":
+            return .rejected("Larger than your Supabase project accepts (Storage settings).")
+        default:
+            return .rejected(detail)
+        }
+    }
+
+    static func isNotFound(_ message: String) -> Bool {
+        let m = message.lowercased()
+        return m.contains("not found") || m.contains("not_found") || m.contains("http 404")
     }
 }

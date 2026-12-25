@@ -71,7 +71,7 @@ final class BoardsTests: XCTestCase {
         try store.deleteBoard(id: b)
         XCTAssertEqual(try store.boards(), [])
         XCTAssertEqual(try value("SELECT sync_status FROM boards"), "pending_remote_delete")
-        XCTAssertEqual(try value("SELECT dirty FROM entries"), 0) // the server unlinks them itself
+        XCTAssertEqual(try value("SELECT dirty FROM entries"), 1) // its new board list goes up
     }
 
     func testDeletingCloudEntries() throws {
@@ -87,13 +87,13 @@ final class BoardsTests: XCTestCase {
         XCTAssertEqual(try value("SELECT count(*) FROM entries WHERE text_content IS NULL AND sync_status = 'pending_remote_delete'"), 1)
         XCTAssertEqual(try store.search(SearchQuery(text: "secret")), [])
 
-        // Never uploaded: just gone. Waiting to upload: may be on its way, so the server is told.
+        // Never uploaded: just gone. The same while it waits: the sync notices.
         let local = try add("local")
         XCTAssertTrue(try store.delete(id: local, everywhere: true))
         XCTAssertNil(try db.read { try HiddenEntries.reason($0, id: local) })
         let queued = try add("queued", status: "pending_upload")
         XCTAssertTrue(try store.delete(id: queued))
-        XCTAssertEqual(try value("SELECT count(*) FROM entries"), 2)
+        XCTAssertEqual(try value("SELECT count(*) FROM entries"), 1)
     }
 
     func testRetentionOnlyForgetsTheLocalCopyOfCloudEntries() throws {

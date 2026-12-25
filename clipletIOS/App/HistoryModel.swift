@@ -31,7 +31,7 @@ final class HistoryModel {
     private(set) var boards: [Board] = []
     private(set) var devices: [Device] = []
     var filters = Filters()
-    /// The space in the cloud. Nil until the database is open.
+    /// The connection to the cloud. Nil until the database is open.
     private(set) var cloud: CloudModel?
     /// Set when the database can't be opened (e.g. the App Group entitlement is missing).
     private(set) var openError: String?
@@ -229,9 +229,6 @@ final class HistoryModel {
     func boardIds(ofEntry id: String) -> Set<String> {
         Set((try? store?.entry(id: id))??.boardIds ?? [])
     }
-
-    /// Shows a message from another screen.
-    func show(_ message: String) { flash(message) }
 
     private func flash(_ message: String) {
         banner = message

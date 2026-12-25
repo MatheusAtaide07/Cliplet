@@ -33,8 +33,9 @@ extension DeviceInfo {
 /// clipletLinux/crates/core/src/db.rs: WAL, foreign keys, a 5 s busy timeout, and the schema
 /// created once under `PRAGMA user_version`.
 public enum ClipletDatabase {
-    /// Same value as `SCHEMA_VERSION` in db.rs.
-    public static let schemaVersion = 1
+    /// Same value as `SCHEMA_VERSION` in db.rs. 1: first schema. 2: `entries.remote_path` and the
+    /// `cloud_project_url` setting (cloud sync).
+    public static let schemaVersion = 2
 
     /// Opens (and creates, the first time) the database in WAL mode.
     ///
@@ -73,8 +74,8 @@ public enum ClipletDatabase {
         return try String(contentsOf: url, encoding: .utf8)
     }
 
-    /// Creates the schema when `user_version` is below `schemaVersion`. Checked inside an
-    /// IMMEDIATE transaction, so the app and the extension can't both create it.
+    /// Creates the schema, or upgrades one made by an older version. Checked inside an IMMEDIATE
+    /// transaction, so the app and the extension can't both do it.
     public static func migrate(_ writer: any DatabaseWriter) throws {
         // The PRAGMAs at the top of schema.sql are per connection and can't run inside a
         // transaction; the configuration already applies them.
@@ -85,13 +86,51 @@ public enum ClipletDatabase {
         try writer.writeWithoutTransaction { db in
             try db.inTransaction(.immediate) {
                 let version = try Int.fetchOne(db, sql: "PRAGMA user_version") ?? 0
-                if version < schemaVersion {
+                if version == 0 {
                     try db.execute(sql: ddl)
+                } else if version < 2 {
+                    try upgradeToVersion2(db)
+                }
+                // A newer schema (from a newer build) is left alone: changes only ever add to it.
+                if version < schemaVersion {
                     try db.execute(sql: "PRAGMA user_version = \(schemaVersion)")
                 }
                 return .commit
             }
         }
+    }
+
+    /// Like `migrate` in db.rs, plus one thing only iOS needs: its first cloud sync (encrypted,
+    /// with other tables) was replaced by the one Linux uses. What was synced with it is local
+    /// again; what was only there goes.
+    private static func upgradeToVersion2(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE entries ADD COLUMN remote_path TEXT;
+            INSERT OR IGNORE INTO settings (key, value) VALUES ('cloud_project_url', '');
+            """)
+        if try String.fetchOne(db, sql: "SELECT value FROM sync_state WHERE key = 'space'") != nil {
+            _ = try forgetCloud(db)
+        }
+    }
+
+    /// Makes everything that was synced local again, since none of it exists in the project used
+    /// next. Entries whose content isn't here go. Returns the files of the deleted ones.
+    public static func forgetCloud(_ db: Database) throws -> [String] {
+        let files = try Optional<String>.fetchAll(db, sql: """
+            DELETE FROM entries
+             WHERE sync_status IN ('remote_only', 'pending_download', 'pending_remote_delete')
+            RETURNING file_path
+            """)
+        try db.execute(sql: """
+            UPDATE entries SET sync_status = 'local_only', dirty = 0, remote_seq = NULL,
+                   remote_last_used_at = NULL, remote_path = NULL, sync_error = NULL
+             WHERE sync_status IN ('pending_upload', 'synced');
+            DELETE FROM boards WHERE sync_status = 'pending_remote_delete';
+            UPDATE boards SET sync_status = 'local_only', dirty = 0, remote_seq = NULL;
+            UPDATE devices SET remote_seq = NULL;
+            DELETE FROM sync_state;
+            """)
+        return files.compactMap { $0 }
     }
 
     // MARK: - Queries shared by the app and the extension (mirror db.rs)
@@ -101,6 +140,10 @@ public enum ClipletDatabase {
         let value = try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key = ?",
                                         arguments: [key])
         return value.flatMap { Int64($0.trimmingCharacters(in: .whitespaces)) } ?? fallback
+    }
+
+    public static func settingText(_ db: Database, _ key: String) throws -> String? {
+        try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key = ?", arguments: [key])
     }
 
     public static func setSetting(_ db: Database, _ key: String, _ value: String) throws {

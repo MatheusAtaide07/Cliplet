@@ -1,6 +1,0 @@
-# Used by the Supabase CLI (`supabase link`, `supabase db push`, `supabase functions deploy`).
-project_id = "cliplet"
-
-[functions.media]
-# Devices have no user JWT: the function checks the x-device-token header itself.
-verify_jwt = false

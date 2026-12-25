@@ -24,9 +24,10 @@ initdb -D "$work/data" -U postgres -A trust --no-sync --locale=C -E UTF8 >/dev/n
 pg_ctl -D "$work/data" -l "$work/pg.log" -w \
   -o "-k $work -p $base -c listen_addresses= -c fsync=off" start >/dev/null
 psql -q -v ON_ERROR_STOP=1 -d postgres -f "$here/stubs.sql"
-for f in "$here"/../migrations/*.sql; do
-  # pg_cron isn't part of plain Postgres; stubs.sql provides cron.schedule.
-  sed '/create extension if not exists pg_cron/d' "$f" | psql -q -v ON_ERROR_STOP=1 -d postgres --single-transaction -f - >/dev/null
+# Twice: the file says running it again is safe.
+for _ in 1 2; do
+  psql -q -v ON_ERROR_STOP=1 -d postgres --single-transaction \
+    -f "$here/../../../clipletLinux/crates/sync/setup.sql" >/dev/null 2>"$work/setup.log" || { cat "$work/setup.log" >&2; exit 1; }
 done
 
 export JWT_SECRET=local-test-secret-that-is-long-enough
@@ -38,9 +39,9 @@ POSTGREST_URL="http://127.0.0.1:$((base + 1))" GATEWAY_PORT=$((base + 2)) \
   deno run -A --no-lock "$here/gateway.ts" >"$work/gateway.log" 2>&1 &
 gw_pid=$!
 
-export CLIPLET_TEST_URL="http://127.0.0.1:$((base + 2))" CLIPLET_TEST_KEY=sb_publishable_test
+export CLIPLET_TEST_URL="http://127.0.0.1:$((base + 2))" CLIPLET_TEST_KEY=sb_secret_test
 i=0
-until curl -fs -H "apikey: $CLIPLET_TEST_KEY" "$CLIPLET_TEST_URL/rest/v1/devices?select=id" >/dev/null 2>&1; do
+until curl -fs -H "apikey: $CLIPLET_TEST_KEY" "$CLIPLET_TEST_URL/rest/v1/cliplet_devices?select=id" >/dev/null 2>&1; do
   i=$((i + 1))
   if [ $i -gt 150 ]; then echo "the local stack did not start:" >&2; cat "$work"/*.log >&2; exit 1; fi
   sleep 0.2

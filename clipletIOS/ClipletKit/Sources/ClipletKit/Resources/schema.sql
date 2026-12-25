@@ -29,6 +29,7 @@ CREATE TABLE entries (
   thumbnail            BLOB,                    -- small WebP
   text_content         TEXT,                    -- small content (up to 64 KB)
   file_path            TEXT,                    -- relative to $XDG_DATA_HOME/<app id>/
+  remote_path          TEXT,                    -- object name in cloud storage (file content)
   file_name            TEXT,
   mime_type            TEXT,
   byte_size            INTEGER NOT NULL DEFAULT 0 CHECK (byte_size >= 0),
@@ -126,6 +127,7 @@ CREATE TABLE settings (
 ) WITHOUT ROWID;
 INSERT INTO settings(key, value) VALUES
   ('auto_upload',        '0'),      -- feature 7: nothing is uploaded unless the user asks
+  ('cloud_project_url',  ''),       -- Supabase project URL; the API key is in the keyring
   ('retention_days',     '30'),     -- feature 6: 0 = never delete
   ('keep_board_entries', '1'),      -- entries in boards never expire
   ('inline_max_bytes',   '65536');  -- above this, content goes to a file

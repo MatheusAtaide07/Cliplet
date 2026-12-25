@@ -61,33 +61,27 @@ public enum Boards {
 
     /// Renames and/or recolors a board.
     public static func update(_ db: Database, id: String, name: String, color: String, nowMs: Int64) throws {
-        // max(+1): the sync worker tells an edit made during an upload by `updated_at` changing.
         try db.execute(sql: """
-            UPDATE boards SET name = ?, color = ?, updated_at = max(updated_at + 1, ?)
+            UPDATE boards SET name = ?, color = ?, updated_at = ?
              WHERE id = ? AND sync_status <> 'pending_remote_delete'
             """, arguments: [try clean(name: name), try clean(color: color), nowMs, id])
         if db.changesCount == 0 { throw BoardError.notFound }
     }
 
-    /// Deletes a board; its entries stay in the history. A board that is (or may be) in the
-    /// cloud is hidden and kept until the sync worker has deleted it there too.
+    /// Deletes a board; its entries stay in the history. A board that is in the cloud is hidden
+    /// and kept until the sync has deleted it there; its links go now, which flags the cloud
+    /// entries in it to upload their new board list. If the sync is uploading a board for the
+    /// first time at this moment, it sees the row is gone and deletes the cloud copy.
     public static func delete(_ db: Database, id: String) throws {
-        try db.execute(sql: "DELETE FROM boards WHERE id = ? AND sync_status = 'local_only'", arguments: [id])
-        if db.changesCount > 0 { return }
-        try db.execute(sql: "UPDATE boards SET sync_status = 'pending_remote_delete' WHERE id = ?", arguments: [id])
-        try unlinkAll(db, boardId: id)
-    }
-
-    /// Takes every entry out of a board without queueing those entries for upload: the server
-    /// does the same when it deletes the board.
-    public static func unlinkAll(_ db: Database, boardId: String) throws {
-        let clean = try String.fetchAll(db, sql: """
-            SELECT e.id FROM entries e JOIN entry_boards eb ON eb.entry_id = e.id
-             WHERE eb.board_id = ? AND e.dirty = 0
-            """, arguments: [boardId])
-        try db.execute(sql: "DELETE FROM entry_boards WHERE board_id = ?", arguments: [boardId])
-        for id in clean {
-            try db.execute(sql: "UPDATE entries SET dirty = 0 WHERE id = ?", arguments: [id])
+        try db.execute(sql: """
+            UPDATE boards SET sync_status = 'pending_remote_delete', dirty = 0
+             WHERE id = ? AND sync_status = 'synced'
+            """, arguments: [id])
+        if db.changesCount > 0 {
+            try db.execute(sql: "DELETE FROM entry_boards WHERE board_id = ?", arguments: [id])
+        } else {
+            try db.execute(sql: "DELETE FROM boards WHERE id = ? AND sync_status <> 'pending_remote_delete'",
+                           arguments: [id])
         }
     }
 

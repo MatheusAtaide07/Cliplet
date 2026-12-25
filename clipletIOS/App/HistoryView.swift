@@ -1,4 +1,3 @@
-import ClipletCloud
 import ClipletKit
 import SwiftUI
 
@@ -66,7 +65,7 @@ struct HistoryView: View {
 
     private var cloudSymbol: String {
         guard let cloud = model.cloud, cloud.status.isConnected else { return "icloud.slash" }
-        if cloud.problem != nil || cloud.status.unsavedRecoveryCode != nil { return "exclamationmark.icloud" }
+        if cloud.problem != nil { return "exclamationmark.icloud" }
         return cloud.isSyncing ? "arrow.triangle.2.circlepath.icloud" : "icloud"
     }
 
@@ -118,7 +117,7 @@ struct HistoryView: View {
         .listStyle(.plain)
         .refreshable {
             model.reload()
-            try? await model.cloud?.syncNow()
+            try? await model.cloud?.syncNow(retryFailed: true)
         }
     }
 

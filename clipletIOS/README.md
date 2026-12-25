@@ -13,11 +13,25 @@ put it in boards or send it to the cloud.
   must match), plus type, board, date and device. They all combine.
 - **Boards**: named, colored groups. An entry can be in several, and entries in a board are never
   deleted automatically.
-- **Cloud sync** through your own Supabase project, end-to-end encrypted, with no account: devices
-  join by scanning a QR code. Nothing is sent unless you send it (or turn on *Send new entries
-  automatically*). To set it up, follow [`../development/supabase/README.md`](../development/supabase/README.md).
+- **Cloud sync** with your other devices through your own Supabase project, the same one the Linux
+  app uses. Nothing is sent unless you send it (or turn on *Send new entries automatically*).
 
 Not yet: password copying and the Cliplet keyboard.
+
+## Cloud sync (Supabase)
+
+Each user hosts their own project, and the app connects with its **secret key**. Content is stored as
+is (not end-to-end encrypted), so whoever has the key can read and delete everything in the project.
+On the phone the key is only kept in the Keychain. It is never in the code or the repository.
+
+1. Create a Supabase project, and run
+   [`../clipletLinux/crates/sync/setup.sql`](../clipletLinux/crates/sync/setup.sql) in its **SQL
+   Editor**. Skip this if the Linux app already uses the project.
+2. In **Project Settings → API Keys**, copy the project URL and a secret key (`sb_secret_...`, or
+   the legacy `service_role` key). The publishable key can't reach Cliplet's tables.
+3. In Cliplet, tap the cloud button, paste both and tap **Connect**.
+
+If a device is lost, replace the secret key in Supabase and enter the new one on the others.
 
 ## Same database as the Linux app
 
@@ -56,14 +70,13 @@ Config/                Base.xcconfig (+ your Local.xcconfig with the signing tea
 ClipletKit/            Swift package
   Sources/ClipletKit/    shared by the app and the extension (GRDB): Database, Store (capture +
                          dedup), Classify, Capture (share/paste), Search, Boards, ...
-  Sources/ClipletCloud/  app only (+ libsodium): CloudSpace (joining, devices), CloudSync (one
-                         sync cycle), SpaceCrypto, SupabaseAPI, Realtime
+  Sources/ClipletCloud/  app only: Cloud (connecting, when passes run), SyncEngine (one sync
+                         pass), SupabaseAPI, CloudConfig (URL and key)
 App/                   SwiftUI app: history list, filters, boards, cloud screens
 CopyToHistory/         The "Copy to clipboard history" Action extension
 ```
 
-The tests and the Supabase backend aren't needed to build the app, so they are in
-[`../development`](../development).
+The tests aren't needed to build the app, so they are in [`../development`](../development).
 
 ## Building (on a Mac)
 
@@ -113,13 +126,12 @@ The `swift test` ones cover:
 - the Linux SHA-256 vector;
 - dedup (a duplicate is touched, not inserted again);
 - large text going to a file;
+- the ways other apps hand over text, links and images;
 - media-path guards;
 - retention;
 - search, date ranges and boards (the `search.rs`, `format.js` and `boards.rs` cases);
-- encryption, the recovery code and the pairing code;
-- several devices syncing: uploads, downloads, large files, boards, conflicts, deletions, removed
-  devices, leaving and joining again;
-- the schema: migration, WAL, FTS5 without diacritics, and byte equality with the Linux `schema.sql`.
+- several devices syncing: the scenarios of the Linux app's `crates/sync/src/tests.rs`;
+- the schema: creation, the upgrade from version 1, WAL, FTS5 without diacritics, and byte equality with the Linux `schema.sql`.
 
 ## Trying it
 
@@ -130,8 +142,8 @@ The `swift test` ones cover:
 5. Copy something anywhere, open Cliplet, tap **Paste** → a new entry (`source = clipboard`).
 6. Tap an entry and paste it in another app.
 7. Create a board (grid button), swipe an entry right → **Boards**, then filter by it.
-8. Connect a Supabase project (cloud button), send an entry, and join from a second device. The
-   simulator has no camera: use the recovery code there.
+8. Connect a Supabase project (cloud button), send an entry, and see it arrive on another device
+   using the same project.
 
 To inspect the simulator's database:
 
@@ -157,16 +169,17 @@ sqlite3 cliplet/cliplet.db "SELECT kind, source, preview_text FROM entries ORDER
   - The app releases its SQLite locks when it goes to the background (GRDB suspension). Otherwise
     iOS kills an app that is suspended while holding a lock in a shared container (0xdead10cc).
   - After saving, the extension posts a Darwin notification, and a running app reloads its list.
-- **Sync.** One cycle checks the device's token, pulls what changed since the last cursor, then
-  pushes boards, entries, deletions and last use, and downloads what was asked for.
-  - It runs when the app opens, about a second after a change, when Realtime says another device
-    changed something, and every 5 minutes. It doesn't run while the app is closed.
-  - Entries from other devices arrive as previews; tapping one downloads it and copies it.
+- **Sync.** `SyncEngine.swift` is a port of the Linux app's `crates/sync/src/engine.rs`; change both
+  together. A pass pushes boards, deletions, new entries and changes, pulls what changed since the
+  last one, then downloads files.
+  - It runs when the app opens, about a second after a change, and every 30 seconds while the app is
+    open. It doesn't run while the app is closed.
+  - Files over 25 MB are only downloaded when you tap the entry.
   - Deleting an entry that is in the cloud asks whether to remove it from this device or
     everywhere. Entries removed from this device are remembered in `sync_state` (`hidden:<id>`),
     so they don't come back.
   - `retention_days` only ever removes the copy on this device.
-  - The same content copied on two devices becomes one entry.
-  - The device token and the space key are in the Keychain, for this device only.
+  - The same content saved on two devices becomes one entry.
+  - Connecting to another project makes the entries on this device local again.
 - **Gap.** `lab()`, `lch()`, `oklab()` and `oklch()` colors are classified as text on iOS. On Linux
   they are colors.

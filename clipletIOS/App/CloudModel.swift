@@ -3,24 +3,24 @@ import ClipletKit
 import Observation
 import SwiftUI
 
-/// The connection to the user's space, for the screens: its state, and when to sync.
+/// The connection to the user's Supabase project, for the screens: its state, and when to sync.
 @MainActor
 @Observable
 final class CloudModel {
-    private(set) var status = CloudSpace.Status()
+    private(set) var status = Cloud.Status()
     private(set) var isSyncing = false
     /// What went wrong in the last sync, or nil if it worked.
     private(set) var problem: String?
-    /// Another device removed this one: only leaving the space makes sense now.
-    private(set) var wasRemoved = false
     private(set) var autoUpload = false
 
-    let space: CloudSpace
+    /// Pause between syncs while the app is open, like on Linux.
+    private static let poll = Duration.seconds(30)
+
+    @ObservationIgnored private let cloud: Cloud
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let reload: @MainActor () -> Void
     @ObservationIgnored private var isActive = true
     @ObservationIgnored private var soon: Task<Void, Never>?
-    @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var running: Task<Void, Error>?
 
@@ -28,20 +28,21 @@ final class CloudModel {
         self.store = store
         self.reload = reload
         let changes = Coalescer(reload)
-        space = CloudSpace(store: store, device: .current) { Task { @MainActor in changes.fire() } }
+        cloud = Cloud(store: store) { Task { @MainActor in changes.fire() } }
     }
 
     func start() {
         Task {
-            do { try await space.start() } catch { problem = error.localizedDescription }
             await refresh()
             activate()
         }
     }
 
-    func refresh() async {
+    private func refresh() async {
         do {
-            status = try await space.status()
+            // In its own task: restarting the timer cancels its caller, and the database then
+            // throws CancellationError.
+            status = try await Task { try await cloud.status() }.value
             autoUpload = try store.autoUpload()
         } catch {
             problem = error.localizedDescription
@@ -51,21 +52,15 @@ final class CloudModel {
 
     // MARK: - When to sync
 
-    /// The app is in front: sync now, then whenever another device changes something. The timer
-    /// covers a Realtime connection that can't be made.
+    /// The app is in front: sync now, then regularly.
     func activate() {
         isActive = true
-        guard status.isConnected, !wasRemoved else { return }
-        listener?.cancel()
-        listener = Task { [weak self, space] in
-            guard let changes = try? await space.remoteChanges() else { return }
-            for await _ in changes { self?.syncSoon() }
-        }
+        guard status.isConnected else { return }
         timer?.cancel()
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 try? await self?.syncNow()
-                try? await Task.sleep(for: .seconds(300))
+                try? await Task.sleep(for: Self.poll)
             }
         }
     }
@@ -73,14 +68,15 @@ final class CloudModel {
     /// The app goes to the background. A running sync may finish; no new one starts.
     func deactivate() {
         isActive = false
-        for task in [soon, listener, timer] { task?.cancel() }
+        soon?.cancel()
+        timer?.cancel()
     }
 
     func waitUntilIdle() async { _ = try? await running?.value }
 
     /// Syncs in a moment: several changes in a row become one sync.
     func syncSoon() {
-        guard status.isConnected, !wasRemoved, isActive else { return }
+        guard status.isConnected, isActive else { return }
         soon?.cancel()
         soon = Task {
             try? await Task.sleep(for: .seconds(1))
@@ -89,10 +85,10 @@ final class CloudModel {
     }
 
     /// Syncs and waits for it. The work isn't tied to the caller, so leaving a screen or a newer
-    /// `syncSoon` doesn't cut it short.
-    func syncNow() async throws {
+    /// `syncSoon` doesn't cut it short. `retryFailed`: also entries that failed before.
+    func syncNow(retryFailed: Bool = false) async throws {
         guard status.isConnected else { throw CloudError.notConnected }
-        let task = Task { try await space.sync() }
+        let task = Task { _ = try await cloud.sync(retryFailed: retryFailed) }
         running = task
         isSyncing = true
         defer {
@@ -106,45 +102,28 @@ final class CloudModel {
             problem = nil
         } catch {
             // Suspending the database interrupts a sync on purpose.
-            if isActive, !(error is CancellationError) {
-                problem = error.localizedDescription
-                wasRemoved = (error as? CloudError) == .notAuthorized
-                if wasRemoved { deactivateListeners() }
-            }
+            if isActive, !(error is CancellationError) { problem = error.localizedDescription }
             await refresh()
             throw error
         }
         await refresh()
     }
 
-    private func deactivateListeners() {
-        listener?.cancel()
-        timer?.cancel()
-    }
+    // MARK: - Settings
 
-    // MARK: - Joining and leaving
-
-    /// Runs one of the ways to join, then does the first sync.
-    func join(_ how: (CloudSpace) async throws -> Void) async throws {
-        try await how(space)
-        wasRemoved = false
+    /// Checks the project and its key, saves them, and starts syncing.
+    func connect(url: String, key: String) async throws {
+        try await cloud.connect(CloudConfig(url: url, key: key))
         problem = nil
         await refresh()
         activate()
     }
 
-    /// Returns false when the server couldn't be told that this device left.
-    func leave() async throws -> Bool {
-        deactivateListeners()
-        let told = try await space.disconnect()
-        wasRemoved = false
+    func disconnect() async throws {
+        timer?.cancel()
+        soon?.cancel()
+        try await cloud.disconnect()
         problem = nil
-        await refresh()
-        return told
-    }
-
-    func confirmRecoveryCodeSaved() async {
-        do { try await space.confirmRecoveryCodeSaved() } catch { problem = error.localizedDescription }
         await refresh()
     }
 

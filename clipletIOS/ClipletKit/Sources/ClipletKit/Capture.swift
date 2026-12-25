@@ -2,6 +2,8 @@ import Foundation
 import UniformTypeIdentifiers
 #if canImport(UIKit)
 import UIKit
+#else
+import AppKit // RTF, in the tests on a Mac
 #endif
 
 /// What a capture saved, for the confirmation message.
@@ -87,7 +89,7 @@ public struct Capture {
 
         if let p = providers.first(where: { $0.hasItemConformingToTypeIdentifier(UTType.url.identifier) }) {
             do {
-                let url = try await loadObject(URL.self, from: p)
+                let url = try await loadURL(from: p)
                 if url.isFileURL {
                     let item = try await fileItem(p, .fileURL)
                     try save(item: item, into: &result)
@@ -195,6 +197,10 @@ public struct Capture {
                     return
                 }
                 do {
+                    // An archived image object, not an image file: `inMemoryImage` reads those.
+                    if utType?.conforms(to: .image) == true, SharedData.isPropertyList(url) {
+                        throw ClipletError.noContent
+                    }
                     let name = Self.fileName(suggested: suggested, fallback: url.lastPathComponent,
                                              type: utType ?? UTType(filenameExtension: url.pathExtension))
                     cont.resume(returning: try makeFileItem(at: url, name: name, type: utType, kind: kind))
@@ -219,7 +225,17 @@ public struct Capture {
     }
 
     private func inMemoryImage(_ p: NSItemProvider, type: String, fallbackError: Error) async throws -> Item {
-        if let data = try? await loadData(p, type: type), !data.isEmpty {
+        let data = (try? await loadData(p, type: type)) ?? Data()
+        #if canImport(UIKit)
+        if SharedData.isArchive(data) {
+            guard let image = SharedData.unarchive(data, [UIImage.self]) as? UIImage, let png = image.pngData() else {
+                throw fallbackError
+            }
+            return Item(kind: .image, mimeType: "image/png", fileName: nil, previewText: p.suggestedName,
+                        content: .file(try store.stage(data: png, ext: "png")))
+        }
+        #endif
+        if !data.isEmpty, !SharedData.isArchive(data) {
             let utType = UTType(type)
             let mime = utType?.preferredMIMEType ?? "application/octet-stream"
             let staged = try store.stage(data: data, ext: Self.ext(mime: mime, type: utType, nameExt: ""))
@@ -284,14 +300,67 @@ public struct Capture {
         }
     }
 
-    /// Plain text if offered, else the first text type's bytes read as UTF-8.
+    /// The text of the provider: as a string if it can give one, else from its data.
     private func loadText(from p: NSItemProvider) async throws -> String {
-        if p.canLoadObject(ofClass: String.self), let s = try? await loadObject(String.self, from: p) {
+        if p.canLoadObject(ofClass: String.self), let s = try? await loadObject(String.self, from: p),
+           !SharedData.isArchive(Data(s.utf8)) {
             return s
         }
         let type = p.registeredTypeIdentifiers.first { UTType($0)?.conforms(to: .text) == true }
             ?? UTType.plainText.identifier
         let data = try await loadData(p, type: type)
-        return String(decoding: data, as: UTF8.self)
+        guard let text = SharedData.text(data, type: UTType(type)) else { throw ClipletError.unreadableText }
+        return text
+    }
+
+    private func loadURL(from p: NSItemProvider) async throws -> URL {
+        if let data = try? await loadData(p, type: UTType.url.identifier), SharedData.isArchive(data) {
+            guard let text = SharedData.text(data, type: .url), let url = URL(string: text) else {
+                throw ClipletError.noContent
+            }
+            return url
+        }
+        return try await loadObject(URL.self, from: p)
+    }
+}
+
+/// Reads the data of an `NSItemProvider`. An app that shares an object with
+/// `NSItemProvider(item:typeIdentifier:)` gives a keyed archive of that object (`bplist00…`)
+/// whatever the type says, so the content has to be taken out of it.
+enum SharedData {
+    static func isArchive(_ data: Data) -> Bool {
+        data.starts(with: Data("bplist00".utf8)) && data.range(of: Data("NSKeyedArchiver".utf8)) != nil
+    }
+
+    /// Nil when this isn't text.
+    static func text(_ data: Data, type: UTType?) -> String? {
+        if isArchive(data) {
+            switch unarchive(data, [NSString.self, NSAttributedString.self, NSURL.self]) {
+            case let s as String: return s
+            case let s as NSAttributedString: return s.string
+            case let u as URL: return u.absoluteString
+            default: return nil
+            }
+        }
+        if type?.conforms(to: .rtf) == true {
+            return try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                                           documentAttributes: nil).string
+        }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) || type == .utf16PlainText {
+            return String(data: data, encoding: .utf16)
+        }
+        if data.contains(0) { return nil } // binary
+        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252)
+    }
+
+    static func unarchive(_ data: Data, _ classes: [AnyClass]) -> Any? {
+        try? NSKeyedUnarchiver.unarchivedObject(ofClasses: classes, from: data)
+    }
+
+    /// Whether a file starts like a binary property list, which no image does.
+    static func isPropertyList(_ file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        return (try? handle.read(upToCount: 8)) == Data("bplist00".utf8)
     }
 }

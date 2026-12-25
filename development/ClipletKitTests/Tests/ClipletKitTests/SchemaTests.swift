@@ -41,6 +41,34 @@ final class SchemaTests: XCTestCase {
         }
     }
 
+    /// Version 1 had no `remote_path`, and iOS had another cloud sync.
+    func testUpgradeFromVersion1() throws {
+        let v1 = try ClipletDatabase.schemaSQL().split(separator: "\n")
+            .filter { !$0.contains("remote_path") && !$0.contains("cloud_project_url") && !$0.hasPrefix("PRAGMA") }
+            .joined(separator: "\n")
+        for hadCloud in [false, true] {
+            let db = try DatabaseQueue(configuration: ClipletDatabase.configuration(false))
+            try db.write { db in
+                try db.execute(sql: v1 + "; PRAGMA user_version = 1;")
+                try db.execute(sql: """
+                    INSERT INTO devices (id, name, platform, is_current) VALUES ('d', 'x', 'ios', 1);
+                    INSERT INTO entries (id, device_id, kind, created_at, last_used_at, content_hash, text_content, sync_status)
+                    VALUES ('a', 'd', 'text', 1, 1, 'h1', 'kept', 'local_only'), ('b', 'd', 'text', 1, 1, 'h2', 'sent', 'pending_upload'),
+                           ('c', 'd', 'text', 1, 1, 'h3', NULL, 'remote_only');
+                    """)
+                if hadCloud { try db.execute(sql: "INSERT INTO sync_state VALUES ('space', '1'), ('cursor:entries', '9')") }
+            }
+            for _ in 0..<2 { try ClipletDatabase.migrate(db) }
+            try db.read { db in
+                XCTAssertEqual(try Int.fetchOne(db, sql: "PRAGMA user_version"), 2)
+                XCTAssertEqual(try ClipletDatabase.settingText(db, "cloud_project_url"), "")
+                XCTAssertEqual(try String.fetchAll(db, sql: "SELECT id || ':' || sync_status FROM entries WHERE remote_path IS NULL ORDER BY id"),
+                               hadCloud ? ["a:local_only", "b:local_only"] : ["a:local_only", "b:pending_upload", "c:remote_only"])
+                XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM sync_state"), 0)
+            }
+        }
+    }
+
     func testFullTextSearchWorks() throws {
         let db = try ClipletDatabase.openInMemory()
         let dir = FileManager.default.temporaryDirectory

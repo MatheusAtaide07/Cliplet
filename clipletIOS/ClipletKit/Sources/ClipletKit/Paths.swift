@@ -44,6 +44,7 @@ public enum ClipletError: LocalizedError {
     case noAppGroup
     case schemaMissing
     case noContent
+    case unreadableText
     case invalidMediaPath
     case noCurrentDevice
 
@@ -52,6 +53,7 @@ public enum ClipletError: LocalizedError {
         case .noAppGroup: "The shared App Group container is missing. Check the App Group entitlement."
         case .schemaMissing: "schema.sql is missing from the ClipletKit bundle."
         case .noContent: "There was nothing to save."
+        case .unreadableText: "The app shared text in a format Cliplet can't read."
         case .invalidMediaPath: "This entry points outside the media folder."
         case .noCurrentDevice: "This device is missing from the database."
         }

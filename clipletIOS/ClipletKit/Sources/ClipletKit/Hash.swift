@@ -3,8 +3,7 @@ import Foundation
 
 /// `entries.content_hash`: how duplicates are recognized. Plain SHA-256 (hex) of the content
 /// bytes, exactly like clipletLinux/crates/core/src/hash.rs, so the same content gets the same
-/// hash on every device. (The design doc wants HMAC-SHA256 with a space key later; switch both
-/// apps together.)
+/// hash on every device. Downloads are checked against it.
 public struct ContentHasher {
     private var sha = SHA256()
 

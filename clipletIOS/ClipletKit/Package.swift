@@ -14,8 +14,6 @@ let package = Package(
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
-        // libsodium: XChaCha20-Poly1305 and Argon2id, which CryptoKit doesn't have.
-        .package(url: "https://github.com/jedisct1/swift-sodium.git", from: "0.12.0"),
     ],
     targets: [
         .target(
@@ -28,7 +26,6 @@ let package = Package(
             dependencies: [
                 "ClipletKit",
                 .product(name: "GRDB", package: "GRDB.swift"),
-                .product(name: "Clibsodium", package: "swift-sodium"),
             ]
         ),
     ]

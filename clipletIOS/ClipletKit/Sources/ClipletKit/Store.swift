@@ -68,8 +68,7 @@ public final class Store: Sendable {
     public let writer: any DatabaseWriter
     public let dataDir: URL
     let mediaDir: URL
-    /// This device's id. Read from the database each time: it changes when the device leaves a
-    /// cloud space.
+    /// This device's id.
     public var deviceId: String {
         get throws { try writer.read(ClipletDatabase.currentDeviceId) }
     }
@@ -161,7 +160,7 @@ public final class Store: Sendable {
     }
 
     /// Moves staged content to its place in `media/` for an entry and returns the relative path.
-    public func persist(_ staged: Staged, entryId: String) throws -> String {
+    func persist(_ staged: Staged, entryId: String) throws -> String {
         let rel = "\(Paths.mediaDir)/\(entryId).\(staged.ext)"
         guard let url = mediaURL(rel) else { throw ClipletError.invalidMediaPath }
         try? FileManager.default.removeItem(at: url) // left by a download that failed halfway

@@ -1,14 +1,13 @@
-import CoreImage
 import UIKit
 import XCTest
 @testable import ClipletCloud
 @testable import ClipletKit
 
-/// The second device's credentials: the Keychain is the app's.
-private final class MemoryCredentials: CredentialStore, @unchecked Sendable {
-    private var value: SpaceCredentials?
-    func load() -> SpaceCredentials? { value }
-    func save(_ c: SpaceCredentials) { value = c }
+/// The second device's key: the Keychain is the app's.
+private final class MemoryKeys: KeyStore, @unchecked Sendable {
+    private var value: String?
+    func load() -> String? { value }
+    func save(_ key: String) { value = key }
     func delete() { value = nil }
 }
 
@@ -47,7 +46,7 @@ final class FlowTests: XCTestCase {
     }
 
     /// Syncs the second device until it sees what the app did, for up to 10 seconds.
-    private func sync(_ peer: CloudSpace, until done: () throws -> Bool) async throws {
+    private func sync(_ peer: Cloud, until done: () throws -> Bool) async throws {
         for _ in 0..<20 {
             try await peer.sync()
             if try done() { return }
@@ -77,46 +76,39 @@ final class FlowTests: XCTestCase {
         try shot("boards")
         tap(app.buttons["Done"])
 
-        // The space, with a wrong address first
+        // The project, with a wrong address and a wrong key first
         tap(app.buttons["Cloud"])
-        try shot("join")
-        tap(has("Set up a new space"))
-        let urlField = app.textFields["Project URL"]
-        let wrong = "http://example.com"
+        try shot("connect")
+        let urlField = app.textFields["Project URL"], keyField = app.textFields["Secret key"]
+        func retype(_ field: XCUIElement, over old: Int, _ text: String) {
+            field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() // the end of the text
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old) + text)
+        }
+        let wrong = "http://example.com", publishable = "sb_publishable_test"
         tap(urlField)
         urlField.typeText(wrong)
-        let keyField = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "placeholderValue == 'Publishable key'")).firstMatch
         tap(keyField)
-        keyField.typeText(key)
-        tap(app.buttons["Set up"])
-        assertShows("The project URL must start with https://.")
-        try shot("bad-url")
-        urlField.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap() // the end of the text
-        urlField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: wrong.count) + url)
-        tap(app.buttons["Set up"])
-        XCTAssertTrue(app.buttons["I saved it"].waitForExistence(timeout: 15))
-        try shot("recovery")
-        tap(app.buttons["I saved it"])
+        keyField.typeText(publishable)
+        tap(app.buttons["Connect"])
+        assertShows("The project URL must start with https://")
+        retype(urlField, over: wrong.count, url)
+        tap(app.buttons["Connect"])
+        assertShows("That is the publishable (anon) key")
+        try shot("wrong-key")
+        retype(keyField, over: publishable.count, key)
+        tap(app.buttons["Connect"])
         assertShows("This device")
-        try shot("space")
+        try await Task.sleep(for: .seconds(8)) // iOS must not offer to save the key as a password
+        XCTAssertTrue(app.buttons["Sync now"].isHittable)
+        try shot("connected")
 
-        // A second device joins with the QR code on the screen
-        tap(app.buttons["Add a device"])
-        XCTAssertTrue(app.images["Pairing code"].waitForExistence(timeout: 8))
-        try await Task.sleep(for: .seconds(1)) // the screen slides in
-        try shot("qr")
-        let screen = CIImage(cgImage: try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage))
-        let codes = CIDetector(ofType: CIDetectorTypeQRCode, context: nil)?.features(in: screen)
-        let pairing = try XCTUnwrap((codes?.first as? CIQRCodeFeature)?.messageString)
+        // A second device, with the same project and key
         let mac = DeviceInfo(name: "MacBook", platform: "macos")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
         let store = try Store(writer: ClipletDatabase.openInMemory(), dataDir: dir, device: mac)
-        let peer = CloudSpace(store: store, credentials: MemoryCredentials(), device: mac)
-        try await peer.join(PairingPayload(parsing: pairing))
-        assertShows("MacBook joined")
-        try shot("joined")
+        let peer = Cloud(store: store, keys: MemoryKeys())
+        try await peer.connect(CloudConfig(url: url, key: key))
 
         // What it sends shows up by itself
         func send(_ item: Item?) throws -> String {
@@ -141,7 +133,9 @@ final class FlowTests: XCTestCase {
         let design = try store.createBoard(name: "Design", color: "#EC4899")
         try store.setBoard(design, member: true, entryId: link)
         try await peer.sync()
-        app.navigationBars.buttons.firstMatch.tap() // back
+        tap(app.buttons["Sync now"])
+        assertShows("MacBook")
+        try shot("devices")
         tap(app.buttons["Done"])
         assertShows("rainbow.png")
         try shot("list")
@@ -162,7 +156,7 @@ final class FlowTests: XCTestCase {
         assertHides(docs)
         try shot("search")
 
-        // A tap downloads and copies
+        // A tap copies
         tap(has(meeting))
         assertShows("Copied")
         try shot("copied")
@@ -196,7 +190,7 @@ final class FlowTests: XCTestCase {
         _ = try send(store.textItem("while you were away"))
         try await peer.sync()
         tap(app.buttons["Clear filters"].firstMatch)
-        assertShows("while you were away")
+        assertShows("while you were away", timeout: 45) // the next regular sync
         try shot("after-background")
 
         // Still connected after a relaunch, until it disconnects
@@ -204,12 +198,15 @@ final class FlowTests: XCTestCase {
         app.launch()
         tap(app.buttons["Cloud"])
         assertShows("This device")
-        try shot("space-again")
+        try await Task.sleep(for: .seconds(2)) // the first sync
+        XCTAssertFalse(has("couldn’t be completed").exists)
+        XCTAssertFalse(has("CancellationError").exists)
+        try shot("connected-again")
         app.swipeUp()
         tap(app.buttons["Disconnect this device"])
         try shot("disconnect")
         tap(app.buttons["Disconnect"].firstMatch)
-        assertShows("Scan a pairing code")
+        assertShows("Your Supabase project")
         try shot("disconnected")
     }
 }

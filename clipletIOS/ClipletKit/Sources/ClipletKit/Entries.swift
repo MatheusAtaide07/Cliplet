@@ -92,9 +92,10 @@ public enum Entries {
     /// The row goes first, so the database never points at a missing file.
     ///
     /// An entry that is in the cloud is by default only deleted here, and remembered so the next
-    /// sync doesn't bring it back. With `everywhere`, it is emptied and hidden right away and the
-    /// sync worker deletes it from the cloud and from the other devices. An entry waiting to be
-    /// uploaded may already be on its way, so it always takes that second path.
+    /// sync doesn't bring it back. With `everywhere` (what Linux always does), it is emptied and
+    /// hidden right away, and the next sync deletes it in the cloud and so on the other devices.
+    /// An entry still waiting for its first upload is just deleted: if the sync was uploading it
+    /// at that moment, it sees the row is gone and deletes the cloud copy.
     @discardableResult
     public static func delete(_ writer: any DatabaseWriter, dataDir: URL, id: String,
                               everywhere: Bool = false) throws -> Bool {
@@ -103,16 +104,19 @@ public enum Entries {
                 db, sql: "SELECT sync_status, file_path FROM entries WHERE id = ?", arguments: [id])
             else { return (false, nil) }
             let status = SyncStatus(rawValue: row["sync_status"]) ?? .localOnly
-            if status == .pendingUpload || (everywhere && status != .localOnly) {
+            if status == .pendingRemoteDelete { return (false, nil) }
+            let inCloud = status != .localOnly && status != .pendingUpload
+            if inCloud && everywhere {
+                // Status first: the board-link triggers only flag cloud entries as dirty.
                 try db.execute(sql: """
-                    UPDATE entries SET sync_status = 'pending_remote_delete', dirty = 0, preview_text = NULL,
-                           thumbnail = NULL, text_content = NULL, file_path = NULL, file_name = NULL
+                    UPDATE entries SET sync_status = 'pending_remote_delete', text_content = NULL,
+                           file_path = NULL, thumbnail = NULL, dirty = 0, sync_error = NULL
                      WHERE id = ?
                     """, arguments: [id])
                 try db.execute(sql: "DELETE FROM entry_boards WHERE entry_id = ?", arguments: [id])
             } else {
                 try db.execute(sql: "DELETE FROM entries WHERE id = ?", arguments: [id])
-                if status != .localOnly { try HiddenEntries.hide(db, id: id, .deleted) }
+                if inCloud { try HiddenEntries.hide(db, id: id, .deleted) }
             }
             return (true, row["file_path"])
         }
@@ -181,16 +185,11 @@ public enum HiddenEntries {
     public static func unhide(_ db: Database, id: String) throws {
         try db.execute(sql: "DELETE FROM sync_state WHERE key = ?", arguments: [prefix + id])
     }
-
-    public static func forgetAll(_ db: Database) throws {
-        try db.execute(sql: "DELETE FROM sync_state WHERE key GLOB 'hidden:*'")
-    }
 }
 
 /// Automatic history cleanup: entries not used for `settings.retention_days` days are deleted,
-/// with their media file. Follows the design doc: this only ever removes the local copy, never
-/// the one in the cloud. (clipletLinux/crates/core/src/retention.rs has no sync yet and only
-/// touches `local_only` entries.)
+/// with their media file. For entries in the cloud this only removes the copy here, never the one
+/// in the cloud. (clipletLinux/crates/core/src/retention.rs keeps those; a phone has less room.)
 public enum Retention {
     public static let defaultDays: Int64 = 30
     static let dayMs: Int64 = 24 * 60 * 60 * 1000
