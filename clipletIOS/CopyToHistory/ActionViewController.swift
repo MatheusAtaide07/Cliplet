@@ -11,6 +11,7 @@ final class ActionViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        overrideUserInterfaceStyle = UIUserInterfaceStyle(Theme.current.colorScheme) // the app's choice
         let host = UIHostingController(rootView: SavedView(state: state) { [weak self] in self?.finish() })
         addChild(host)
         host.view.translatesAutoresizingMaskIntoConstraints = false

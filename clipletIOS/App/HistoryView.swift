@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HistoryView: View {
     @Bindable var model: HistoryModel
+    @Binding var theme: Theme
     @State private var sheet: Sheet?
     @State private var deleting: EntrySummary?
 
@@ -52,6 +53,13 @@ struct HistoryView: View {
         }
         ToolbarItem(placement: .topBarLeading) {
             Button("Boards", systemImage: "square.grid.2x2") { sheet = .boards }
+        }
+        ToolbarItem(placement: .topBarLeading) {
+            Menu("Theme", systemImage: theme.symbol) {
+                Picker("Theme", selection: $theme) {
+                    ForEach(Theme.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
+                }
+            }
         }
         ToolbarItem(placement: .topBarTrailing) {
             // The system Paste button reads the clipboard without a permission prompt.

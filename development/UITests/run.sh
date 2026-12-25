@@ -32,10 +32,17 @@ rm -rf screenshots
 mkdir screenshots
 log="$here/screenshots/xcodebuild.log"
 status=0
-TEST_RUNNER_CLIPLET_TEST_URL=$CLIPLET_TEST_URL TEST_RUNNER_CLIPLET_TEST_KEY=$CLIPLET_TEST_KEY \
-  TEST_RUNNER_CLIPLET_SCREENSHOTS="$here/screenshots" \
-  xcodebuild -project ClipletUITests.xcodeproj -scheme Cliplet -destination "id=$sim" \
-  -derivedDataPath "$build" test >"$log" 2>&1 || status=$?
+run() {
+  TEST_RUNNER_CLIPLET_TEST_URL=$CLIPLET_TEST_URL TEST_RUNNER_CLIPLET_TEST_KEY=$CLIPLET_TEST_KEY \
+    TEST_RUNNER_CLIPLET_SCREENSHOTS="$here/screenshots" \
+    xcodebuild -project ClipletUITests.xcodeproj -scheme Cliplet -destination "id=$sim" \
+    -derivedDataPath "$build" "$@" >>"$log" 2>&1 || status=$?
+}
+run test
+# The themes again, on a dark device.
+xcrun simctl ui "$sim" appearance dark
+export TEST_RUNNER_CLIPLET_DEVICE_DARK=1
+run -only-testing:UITests/ThemeTests test-without-building
 grep -E 'error:|Test Case.*(passed|failed|skipped)|\*\* ' "$log" | sort -u || true
 [ $status -eq 0 ] || echo "The full log is in $log" >&2
 exit $status

@@ -13,6 +13,7 @@ put it in boards or send it to the cloud.
   must match), plus type, board, date and device. They all combine.
 - **Boards**: named, colored groups. An entry can be in several, and entries in a board are never
   deleted automatically.
+- **Light and dark themes**: follows the device, or pick one with the theme button (this device only).
 - **Cloud sync** with your other devices through your own Supabase project, the same one the Linux
   app uses. Nothing is sent unless you send it (or turn on *Send new entries automatically*).
 

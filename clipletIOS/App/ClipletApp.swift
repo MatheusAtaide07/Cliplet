@@ -5,6 +5,7 @@ import SwiftUI
 @main
 struct ClipletApp: App {
     @State private var model = HistoryModel()
+    @AppStorage(Theme.key, store: Theme.defaults) private var theme = Theme.system
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
@@ -13,7 +14,8 @@ struct ClipletApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HistoryView(model: model)
+            HistoryView(model: model, theme: $theme)
+                .preferredColorScheme(theme.colorScheme)
                 .task { model.start() }
                 // The action extension saved something while the app was running.
                 .onReceive(NotificationCenter.default.publisher(for: ChangeSignal.didChange)) { _ in
