@@ -122,7 +122,7 @@ private struct ConnectedView: View {
                 Toggle("Send new entries automatically",
                        isOn: Binding(get: { cloud.autoUpload }, set: { cloud.setAutoUpload($0) }))
             } footer: {
-                Text("When off, only the entries you send go to the cloud: swipe right on one, or hold it. Entries saved from the share sheet go up the next time you open Cliplet.")
+                Text("When off, only the entries you send go to the cloud: hold one to send it. Entries saved from the share sheet go up the next time you open Cliplet.")
             }
             Section("Devices") {
                 ForEach(model.devices) { device in

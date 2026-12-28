@@ -7,6 +7,8 @@ development/UITests/run.sh
 ```
 
 A second, short test switches between the themes, on a light and on a dark device.
+A third checks the bar at the bottom: its order, pasting and searching. A fourth
+checks that entries are squares, two side by side, and the menu for holding one.
 
 It needs XcodeGen and the tools listed in [`../supabase/tests`](../supabase/tests/README.md). It runs
 on a simulator it creates and deletes, and leaves a picture of each step in `screenshots/`.

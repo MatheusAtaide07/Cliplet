@@ -4,6 +4,8 @@ import SwiftUI
 struct HistoryView: View {
     @Bindable var model: HistoryModel
     @Binding var theme: Theme
+    @Environment(\.horizontalSizeClass) private var horizontalSize
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var sheet: Sheet?
     @State private var deleting: EntrySummary?
 
@@ -52,23 +54,32 @@ struct HistoryView: View {
                 .disabled(model.cloud == nil)
         }
         ToolbarItem(placement: .topBarLeading) {
-            Button("Boards", systemImage: "square.grid.2x2") { sheet = .boards }
-        }
-        ToolbarItem(placement: .topBarLeading) {
             Menu("Theme", systemImage: theme.symbol) {
                 Picker("Theme", selection: $theme) {
                     ForEach(Theme.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
                 }
             }
         }
-        ToolbarItem(placement: .topBarTrailing) {
-            // The system Paste button reads the clipboard without a permission prompt.
-            PasteButton(supportedContentTypes: Capture.pasteTypes) { providers in
-                Task { @MainActor in model.paste(providers) }
-            }
-            .labelStyle(.iconOnly)
-            .buttonBorderShape(.capsule)
+        // Along the bottom: paste, search, boards. From iOS 26 the system draws them in Liquid Glass,
+        // the spacers keep each in its own shape, and the search field moves up with the keyboard.
+        ToolbarItem(placement: .bottomBar) {
+            PasteControl(types: Capture.pasteTypes) { model.paste($0) }
+                .padding(-PasteControl.barPadding)
         }
+        if #available(iOS 26, *) {
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            DefaultToolbarItem(kind: .search, placement: .bottomBar)
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+        } else {
+            ToolbarItem(placement: .bottomBar) { Spacer() } // the search field stays at the top
+        }
+        ToolbarItem(placement: .bottomBar) {
+            Button("Boards", systemImage: "square.grid.2x2") { sheet = .boards }
+        }
+    }
+
+    private var searchPlacement: SearchFieldPlacement {
+        if #available(iOS 26, *) { .automatic } else { .navigationBarDrawer(displayMode: .always) }
     }
 
     private var cloudSymbol: String {
@@ -83,46 +94,47 @@ struct HistoryView: View {
             ContentUnavailableView("Can't open the history", systemImage: "exclamationmark.triangle",
                                    description: Text(error))
         } else {
-            list
-                .searchable(text: $model.filters.text, placement: .navigationBarDrawer(displayMode: .always),
-                            prompt: "Text, links and file names")
+            grid
+                .searchable(text: $model.filters.text, placement: searchPlacement,
+                            prompt: "Search")
                 .autocorrectionDisabled()
                 .textInputAutocapitalization(.never)
         }
     }
 
-    private var list: some View {
-        List {
-            FilterBar(model: model)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-            ForEach(model.entries) { entry in
-                Button {
-                    model.copy(entry)
-                } label: {
-                    EntryRow(entry: entry, imageURL: entry.kind == .image ? model.mediaURL(for: entry) : nil,
-                             boards: model.boards.filter { entry.boardIds.contains($0.id) })
-                }
-                .buttonStyle(.plain)
-                .swipeActions(edge: .trailing) { deleteButton(entry) }
-                .swipeActions(edge: .leading) {
-                    Button("Boards", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }.tint(.blue)
-                    cloudButton(entry)
-                }
-                .contextMenu {
-                    Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
-                    Button("Boards…", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }
-                    cloudButton(entry)
-                    deleteButton(entry)
-                }
-            }
-            if model.entries.isEmpty {
-                empty
-                    .frame(maxWidth: .infinity)
-                    .listRowSeparator(.hidden)
-            }
+    /// Two squares side by side. More where there is room: on iPad, or an iPhone on its side.
+    private var columns: [GridItem] {
+        if horizontalSize == .compact, verticalSize == .regular {
+            Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
+        } else {
+            [GridItem(.adaptive(minimum: 170), spacing: 12)]
         }
-        .listStyle(.plain)
+    }
+
+    private var grid: some View {
+        ScrollView {
+            FilterBar(model: model)
+            LazyVGrid(columns: columns, spacing: 12) {
+                ForEach(model.entries) { entry in
+                    Button {
+                        model.copy(entry)
+                    } label: {
+                        EntryCard(entry: entry, imageURL: entry.kind == .image ? model.mediaURL(for: entry) : nil,
+                                  boards: model.boards.filter { entry.boardIds.contains($0.id) })
+                    }
+                    .buttonStyle(.plain)
+                    .contextMenu {
+                        Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
+                        Button("Boards…", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }
+                        cloudButton(entry)
+                        deleteButton(entry)
+                    }
+                }
+            }
+            .padding(.horizontal)
+            .padding(.bottom)
+            if model.entries.isEmpty { empty }
+        }
         .refreshable {
             model.reload()
             try? await model.cloud?.syncNow(retryFailed: true)
@@ -148,15 +160,14 @@ struct HistoryView: View {
         }
     }
 
-    /// Entries that may have a copy elsewhere ask first. Their button has no destructive role:
-    /// the list would already animate the row away behind the question.
+    /// Entries that may have a copy elsewhere ask first.
     @ViewBuilder
     private func deleteButton(_ entry: EntrySummary) -> some View {
         switch entry.syncStatus {
         case .localOnly, .pendingUpload, .pendingRemoteDelete:
             Button("Delete", systemImage: "trash", role: .destructive) { model.delete(entry) }
         case .synced, .remoteOnly, .pendingDownload:
-            Button("Delete", systemImage: "trash") { deleting = entry }.tint(.red)
+            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
         }
     }
 
@@ -164,10 +175,9 @@ struct HistoryView: View {
     private func cloudButton(_ entry: EntrySummary) -> some View {
         if model.cloud?.status.isConnected == true {
             if entry.syncStatus == .localOnly {
-                Button("Send to cloud", systemImage: "icloud.and.arrow.up") { model.send(entry) }.tint(.indigo)
+                Button("Send to cloud", systemImage: "icloud.and.arrow.up") { model.send(entry) }
             } else if entry.syncStatus == .remoteOnly {
                 Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(entry) } }
-                    .tint(.indigo)
             }
         }
     }

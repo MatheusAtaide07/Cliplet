@@ -38,11 +38,13 @@ run() {
     xcodebuild -project ClipletUITests.xcodeproj -scheme Cliplet -destination "id=$sim" \
     -derivedDataPath "$build" "$@" >>"$log" 2>&1 || status=$?
 }
-run test
-# The themes again, on a dark device.
+# These add entries, and FlowTests starts from none.
+run -skip-testing:UITests/BottomBarTests -skip-testing:UITests/GridTests test
+# The themes again, and the others, on a dark device.
 xcrun simctl ui "$sim" appearance dark
 export TEST_RUNNER_CLIPLET_DEVICE_DARK=1
-run -only-testing:UITests/ThemeTests test-without-building
+run -only-testing:UITests/ThemeTests -only-testing:UITests/BottomBarTests \
+  -only-testing:UITests/GridTests test-without-building
 grep -E 'error:|Test Case.*(passed|failed|skipped)|\*\* ' "$log" | sort -u || true
 [ $status -eq 0 ] || echo "The full log is in $log" >&2
 exit $status

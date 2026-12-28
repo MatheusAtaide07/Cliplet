@@ -162,9 +162,9 @@ final class FlowTests: XCTestCase {
         try shot("copied")
 
         // Into a board, which the other device sees
-        has(meeting).swipeRight(velocity: .slow)
-        try shot("swipe-right")
-        tap(app.buttons["Boards"].firstMatch) // the toolbar's is hidden while searching
+        has(meeting).press(forDuration: 1)
+        try shot("entry-menu")
+        tap(app.buttons["Boards…"].firstMatch)
         assertShows("Add to boards")
         tap(has("Work"))
         try shot("entry-boards")
@@ -174,7 +174,7 @@ final class FlowTests: XCTestCase {
         XCTAssertEqual(try store.boards().map(\.name).sorted(), ["Design", "Work"])
 
         // Delete everywhere: gone from the other device, and only that entry
-        has(meeting).swipeLeft(velocity: .slow)
+        has(meeting).press(forDuration: 1)
         tap(app.buttons["Delete"].firstMatch)
         XCTAssertTrue(app.buttons["Delete everywhere"].waitForExistence(timeout: 5))
         try shot("delete")

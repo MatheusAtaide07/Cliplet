@@ -6,8 +6,8 @@ iOS doesn't let apps watch the clipboard, so content gets into the history in tw
   color code, photos or files from any app and pick it from the list of actions.
 - **The Paste button** in the app (the system `PasteButton`, so iOS shows no permission prompt).
 
-Tap an entry to put it back on the clipboard; swipe left to delete it, swipe right (or hold it) to
-put it in boards or send it to the cloud.
+Entries are squares, two side by side, with their type at the top left. Tap one to put it back on the
+clipboard; hold it to put it in boards, send it to the cloud or delete it.
 
 - **Search and filters**: words in the text, link or file name (accents don't matter, every word
   must match), plus type, board, date and device. They all combine.
@@ -142,7 +142,7 @@ The `swift test` ones cover:
 4. Share the same text again → it isn't duplicated, it moves to the top.
 5. Copy something anywhere, open Cliplet, tap **Paste** → a new entry (`source = clipboard`).
 6. Tap an entry and paste it in another app.
-7. Create a board (grid button), swipe an entry right → **Boards**, then filter by it.
+7. Create a board (grid button), hold an entry → **Boards…**, then filter by it.
 8. Connect a Supabase project (cloud button), send an entry, and see it arrive on another device
    using the same project.
 
