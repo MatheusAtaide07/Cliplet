@@ -391,24 +391,10 @@ code {
   overflow-y: auto;
 }
 
-.brand {
+.nav {
   display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 2px 8px 14px;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, var(--blue), var(--violet));
-  color: #fff;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .nav-item {
@@ -518,12 +504,6 @@ code {
   margin-top: 8px;
 }
 
-.sidebar-foot {
-  margin-top: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-}
-
 /* ---- Header and filters ------------------------------------------------------------------ */
 
 .main-head {
@@ -531,7 +511,7 @@ code {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 18px 24px 4px;
+  min-height: 20px; /* room for the count while it loads */
 }
 
 .title {
@@ -560,7 +540,7 @@ code {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 10px 24px 14px;
+  padding: 16px 24px 14px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -718,6 +698,7 @@ code {
   border-radius: var(--radius-lg);
   background: var(--panel);
   box-shadow: var(--shadow-sm);
+  cursor: pointer;
   transition: border-color 0.12s, background-color 0.12s;
 }
 .entry:hover {
@@ -812,26 +793,11 @@ code {
   box-shadow: inset 0 0 0 1px var(--edge);
 }
 
-.preview-image {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
 .thumb {
-  flex: none;
-  width: 72px;
-  height: 48px;
-  border-radius: 6px;
   object-fit: cover;
   background:
     conic-gradient(var(--checker) 25%, var(--panel) 0 50%, var(--checker) 0 75%, var(--panel) 0) 0 0 / 12px 12px;
   box-shadow: inset 0 0 0 1px var(--edge);
-}
-.thumb-missing {
-  display: grid;
-  place-items: center;
-  color: var(--muted);
 }
 
 .preview-lines {
@@ -909,7 +875,7 @@ code {
   gap: 6px;
 }
 
-/* Secondary actions show on hover, focus or selection; Copy is always visible. */
+/* Secondary actions show on hover, focus or selection. */
 .actions .icon-btn,
 .actions .menu-anchor {
   opacity: 0;
@@ -925,11 +891,6 @@ code {
 .actions .menu-anchor:focus-within,
 .actions .icon-btn.armed {
   opacity: 1;
-}
-
-.btn-copy {
-  height: 32px;
-  padding: 0 12px;
 }
 
 /* ---- Board menu -------------------------------------------------------------------------- */
@@ -1652,11 +1613,6 @@ html.quick body {
   width: 32px;
   height: 32px;
   border-radius: 8px;
-}
-
-.quick-row .thumb {
-  width: 56px;
-  height: 36px;
 }
 
 .quick-main {

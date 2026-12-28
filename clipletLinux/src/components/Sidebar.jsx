@@ -1,6 +1,6 @@
 import { Icon } from "../icons";
 
-/** Left column: the full history, the user's boards, and settings. */
+/** Left column: the full history, settings, and the user's boards. */
 export default function Sidebar({
   boards,
   boardId,
@@ -12,13 +12,6 @@ export default function Sidebar({
 }) {
   return (
     <aside className="sidebar">
-      <div className="brand">
-        <span className="brand-mark" aria-hidden="true">
-          <Icon name="layers" size={16} />
-        </span>
-        Cliplet
-      </div>
-
       <nav className="nav">
         <button
           className={`nav-item${boardId === null ? " active" : ""}`}
@@ -27,6 +20,10 @@ export default function Sidebar({
           <Icon name="clock" />
           <span className="nav-label">History</span>
           {historyCount != null && <span className="count">{historyCount}</span>}
+        </button>
+        <button className="nav-item" onClick={onOpenSettings}>
+          <Icon name="sliders" />
+          <span className="nav-label">Settings</span>
         </button>
       </nav>
 
@@ -57,13 +54,6 @@ export default function Sidebar({
         <Icon name="plus" />
         New board
       </button>
-
-      <div className="sidebar-foot">
-        <button className="nav-item" onClick={onOpenSettings}>
-          <Icon name="sliders" />
-          <span className="nav-label">Settings</span>
-        </button>
-      </div>
     </aside>
   );
 }

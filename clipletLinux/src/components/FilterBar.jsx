@@ -2,9 +2,12 @@ import { forwardRef } from "react";
 import { DATE_FILTERS, KINDS, platformLabel } from "../format";
 import { Icon } from "../icons";
 
-/** Search box plus the type, date and device filters (linuxre.md, "Filtros de busca"). */
+/**
+ * Search box plus the type, date and device filters (linuxre.md, "Filtros de busca").
+ * `children` goes between the two.
+ */
 const FilterBar = forwardRef(function FilterBar(
-  { text, onText, kind, onKind, dateId, onDate, deviceId, onDevice, devices, onClear },
+  { text, onText, kind, onKind, dateId, onDate, deviceId, onDevice, devices, onClear, children },
   searchRef,
 ) {
   const anyFilter = text || kind || dateId || deviceId;
@@ -35,6 +38,8 @@ const FilterBar = forwardRef(function FilterBar(
           <kbd className="search-kbd">Ctrl F</kbd>
         )}
       </div>
+
+      {children}
 
       <div className="chip-row" role="group" aria-label="Type">
         <Chip active={!kind} onClick={() => onKind("")}>

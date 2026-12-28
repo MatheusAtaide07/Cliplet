@@ -3,7 +3,7 @@ import { mediaUrl } from "../api";
 import { formatBytes, fullDate, platformLabel, relativeTime } from "../format";
 import { Icon, KIND_ICONS } from "../icons";
 
-/** One history entry: type tile, preview, details and the actions on it. */
+/** One history entry: type tile (or the image itself), preview, details and the actions on it. A click copies it. */
 function EntryRow({
   entry,
   selected,
@@ -21,6 +21,7 @@ function EntryRow({
   onOpenLink,
 }) {
   const ref = useRef(null);
+  const closingMenu = useRef(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
@@ -37,17 +38,21 @@ function EntryRow({
     <li
       ref={ref}
       className={`entry${selected ? " selected" : ""}${menuOpen ? " menu-open" : ""}`}
-      onMouseDown={() => onSelect(entry.id)}
-      onDoubleClick={() => onCopy(entry)}
+      onMouseDown={() => {
+        // A click that only dismisses an open board menu must not replace the clipboard.
+        closingMenu.current = document.querySelector(".menu") !== null;
+        onSelect(entry.id);
+      }}
+      onClick={() => {
+        if (!closingMenu.current) onCopy(entry);
+      }}
       aria-selected={selected}
       role="option"
     >
-      <div className={`kind-tile kind-${entry.kind}`} title={entry.kind}>
-        <Icon name={KIND_ICONS[entry.kind] ?? "unknown"} size={18} />
-      </div>
+      <KindTile entry={entry} dataDir={dataDir} iconSize={18} />
 
       <div className="entry-main">
-        <Preview entry={entry} dataDir={dataDir} />
+        <Preview entry={entry} />
         <div className="meta">
           <span title={fullDate(entry.last_used_at)}>{relativeTime(entry.last_used_at, now)}</span>
           <span className="sep" />
@@ -65,7 +70,11 @@ function EntryRow({
         </div>
       </div>
 
-      <div className="actions" onMouseDown={(e) => e.stopPropagation()}>
+      <div
+        className="actions"
+        onMouseDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
         {entry.kind === "link" && (
           <button
             className="icon-btn tint-blue"
@@ -129,10 +138,6 @@ function EntryRow({
           <Icon name="trash" />
           {armedDelete && <span className="armed-label">Delete?</span>}
         </button>
-        <button className="btn btn-blue btn-copy" onClick={() => onCopy(entry)}>
-          <Icon name="copy" size={16} />
-          Copy
-        </button>
       </div>
     </li>
   );
@@ -190,7 +195,31 @@ function SyncTag({ status, failed, error }) {
   }
 }
 
-export function Preview({ entry, dataDir }) {
+/** The type icon; for images, the image itself. */
+export function KindTile({ entry, dataDir, iconSize }) {
+  const src = entry.kind === "image" ? mediaUrl(dataDir, entry.file_path) : null;
+  const [failedSrc, setFailedSrc] = useState(null);
+  if (src && src !== failedSrc) {
+    return (
+      <img
+        className="kind-tile thumb"
+        src={src}
+        alt=""
+        title={entry.kind}
+        loading="lazy"
+        onError={() => setFailedSrc(src)}
+      />
+    );
+  }
+  // Also images whose file isn't here (cloud only) or can't be shown.
+  return (
+    <div className={`kind-tile kind-${entry.kind}`} title={entry.kind}>
+      <Icon name={KIND_ICONS[entry.kind] ?? "unknown"} size={iconSize} />
+    </div>
+  );
+}
+
+export function Preview({ entry }) {
   const text = entry.text_content ?? entry.preview_text ?? "";
   switch (entry.kind) {
     case "color": {
@@ -208,12 +237,9 @@ export function Preview({ entry, dataDir }) {
     }
     case "image":
       return (
-        <div className="preview preview-image">
-          <Thumb src={mediaUrl(dataDir, entry.file_path)} />
-          <div className="preview-lines">
-            <span className="strong">{entry.file_name ?? "Image"}</span>
-            <span className="muted">{entry.mime_type}</span>
-          </div>
+        <div className="preview-lines">
+          <span className="strong">{entry.file_name ?? "Image"}</span>
+          <span className="muted">{entry.mime_type}</span>
         </div>
       );
     case "file":
@@ -235,18 +261,6 @@ export function Preview({ entry, dataDir }) {
     default:
       return <div className="preview preview-text">{text}</div>;
   }
-}
-
-function Thumb({ src }) {
-  const [failed, setFailed] = useState(false);
-  if (!src || failed) {
-    return (
-      <span className="thumb thumb-missing">
-        <Icon name="image" size={18} />
-      </span>
-    );
-  }
-  return <img className="thumb" src={src} alt="" loading="lazy" onError={() => setFailed(true)} />;
 }
 
 function BoardMenu({ boards, entry, onToggle, onNewBoard, onClose }) {

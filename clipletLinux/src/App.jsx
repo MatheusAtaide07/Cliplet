@@ -26,6 +26,7 @@ import "./App.css";
 const REFRESH_MS = 2000;
 const SEARCH_DEBOUNCE_MS = 200;
 const DELETE_ARM_MS = 3000;
+const DOUBLE_CLICK_MS = 400;
 const MAX_ROWS = 200;
 
 function useDebounced(value, ms) {
@@ -148,6 +149,18 @@ export default function App() {
       }
     },
     [load, notify, fail],
+  );
+
+  // Copying moves the entry to the top, so the second click of a double click would land on
+  // whichever row took its place: ignore it.
+  const lastClickCopy = useRef(-Infinity);
+  const copyOnClick = useCallback(
+    (entry) => {
+      const elapsed = performance.now() - lastClickCopy.current;
+      lastClickCopy.current = performance.now();
+      if (elapsed > DOUBLE_CLICK_MS) copy(entry);
+    },
+    [copy],
   );
 
   const remove = useCallback(
@@ -343,32 +356,6 @@ export default function App() {
       />
 
       <main className="main">
-        <header className="main-head">
-          <div className="title">
-            {board && (
-              <>
-                <span className="dot dot-lg" style={{ background: board.color }} />
-                <h1>{board.name}</h1>
-                <button
-                  className="icon-btn"
-                  onClick={() => setBoardDialog({ board, entry: null })}
-                  title="Edit board"
-                  aria-label="Edit board"
-                >
-                  <Icon name="pencil" size={16} />
-                </button>
-              </>
-            )}
-          </div>
-          {loaded && (
-            <span className="result-count">
-              {entries.length >= MAX_ROWS
-                ? `Latest ${MAX_ROWS} entries`
-                : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
-            </span>
-          )}
-        </header>
-
         <FilterBar
           ref={searchRef}
           text={text}
@@ -381,7 +368,31 @@ export default function App() {
           onDevice={setDeviceId}
           devices={devices}
           onClear={clearFilters}
-        />
+        >
+          <header className="main-head">
+            {board && (
+              <div className="title">
+                <span className="dot dot-lg" style={{ background: board.color }} />
+                <h1>{board.name}</h1>
+                <button
+                  className="icon-btn"
+                  onClick={() => setBoardDialog({ board, entry: null })}
+                  title="Edit board"
+                  aria-label="Edit board"
+                >
+                  <Icon name="pencil" size={16} />
+                </button>
+              </div>
+            )}
+            {loaded && (
+              <span className="result-count">
+                {entries.length >= MAX_ROWS
+                  ? `Latest ${MAX_ROWS} entries`
+                  : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
+              </span>
+            )}
+          </header>
+        </FilterBar>
 
         {error && (
           <div className="banner" role="alert">
@@ -407,7 +418,7 @@ export default function App() {
                 dataDir={dataDir}
                 now={now}
                 onSelect={setSelectedId}
-                onCopy={copy}
+                onCopy={copyOnClick}
                 onDelete={remove}
                 onUpload={upload}
                 onDownload={download}

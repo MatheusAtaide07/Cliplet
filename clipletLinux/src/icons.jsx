@@ -137,12 +137,6 @@ const PATHS = {
       <path d="M9.5 13.5l2 2 3.5-3.5" />
     </>
   ),
-  layers: (
-    <>
-      <path d="M12 3l9 5-9 5-9-5z" />
-      <path d="M3 13l9 5 9-5" />
-    </>
-  ),
   alert: (
     <>
       <circle cx="12" cy="12" r="9" />

@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "../api";
 import { relativeTime } from "../format";
-import { Icon, KIND_ICONS } from "../icons";
-import { Preview } from "./EntryRow";
+import { KindTile, Preview } from "./EntryRow";
 
 const COUNT = 5;
 
@@ -121,11 +120,9 @@ export default function QuickPanel() {
                 onClick={() => pick(entry)}
               >
                 <kbd className="quick-num">{i + 1}</kbd>
-                <div className={`kind-tile kind-${entry.kind}`} title={entry.kind}>
-                  <Icon name={KIND_ICONS[entry.kind] ?? "unknown"} size={16} />
-                </div>
+                <KindTile entry={entry} dataDir={dataDir} iconSize={16} />
                 <div className="quick-main">
-                  <Preview entry={entry} dataDir={dataDir} />
+                  <Preview entry={entry} />
                   <span className="quick-time">{relativeTime(entry.last_used_at, now)}</span>
                 </div>
               </li>
