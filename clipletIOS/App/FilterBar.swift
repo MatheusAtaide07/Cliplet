@@ -1,4 +1,5 @@
 import ClipletKit
+import ClipletUI
 import SwiftUI
 
 /// The type, board, date and device filters, under the search field.

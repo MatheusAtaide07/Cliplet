@@ -1,4 +1,5 @@
 import ClipletKit
+import ClipletUI
 import SwiftUI
 
 struct HistoryView: View {

@@ -33,6 +33,8 @@ targets:
       - path: App
     dependencies:
       - package: ClipletKit
+      - package: ClipletKit
+        product: ClipletUI
     settings:
       base:
         PRODUCT_NAME: Cliplet
@@ -41,6 +43,10 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        # macOS asks before an app reads files there, also files copied in Finder.
+        INFOPLIST_KEY_NSDesktopFolderUsageDescription: Cliplet keeps a copy of the files you copy.
+        INFOPLIST_KEY_NSDocumentsFolderUsageDescription: Cliplet keeps a copy of the files you copy.
+        INFOPLIST_KEY_NSDownloadsFolderUsageDescription: Cliplet keeps a copy of the files you copy.
         # A direct download, not the App Store: no sandbox, but Apple only notarizes apps with
         # the hardened runtime.
         ENABLE_HARDENED_RUNTIME: YES

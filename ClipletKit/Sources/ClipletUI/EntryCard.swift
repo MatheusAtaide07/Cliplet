@@ -1,19 +1,25 @@
 import ClipletKit
 import ImageIO
 import SwiftUI
-import UIKit
 
 /// One history entry as a rounded square: its preview, with the type at the top left and
 /// boards · time · cloud state along the bottom. Images and colors fill the whole square.
-struct EntryCard: View {
+public struct EntryCard: View {
     let entry: EntrySummary
     let imageURL: URL?
-    var boards: [Board] = []
+    let boards: [Board]
+
+    /// `imageURL`: the file of an image entry, if it is on this device.
+    public init(entry: EntrySummary, imageURL: URL?, boards: [Board] = []) {
+        self.entry = entry
+        self.imageURL = imageURL
+        self.boards = boards
+    }
 
     private static let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
-    var body: some View {
-        Color(.secondarySystemBackground)
+    public var body: some View {
+        Color.cardBackground
             .aspectRatio(1, contentMode: .fit)
             .overlay { fill }
             .overlay {
@@ -30,9 +36,11 @@ struct EntryCard: View {
                 .padding(12)
             }
             .clipShape(Self.shape)
-            .overlay { Self.shape.strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5) }
+            .overlay { Self.shape.strokeBorder(Color.cardBorder, lineWidth: 0.5) }
             .contentShape(Self.shape)
+            #if os(iOS)
             .contentShape(.contextMenuPreview, Self.shape)
+            #endif
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spokenLabel)
             .accessibilityHint(entry.needsDownload ? "Downloads it and copies it to the clipboard" : "Copies it to the clipboard")
@@ -50,7 +58,7 @@ struct EntryCard: View {
             if let imageURL {
                 Thumbnail(url: imageURL)
             } else if let image = cloudThumbnail {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
             }
         default:
             EmptyView()
@@ -65,7 +73,7 @@ struct EntryCard: View {
         }
     }
 
-    private var cloudThumbnail: UIImage? { entry.thumbnail.flatMap(UIImage.init(data:)) }
+    private var cloudThumbnail: CGImage? { entry.thumbnail.flatMap(ThumbnailLoader.decode) }
 
     @ViewBuilder
     private var preview: some View {
@@ -158,7 +166,7 @@ private struct CompactLabelStyle: LabelStyle {
 }
 
 extension Kind {
-    var symbol: String {
+    public var symbol: String {
         switch self {
         case .text: "text.alignleft"
         case .link: "link"
@@ -169,20 +177,20 @@ extension Kind {
         }
     }
 
-    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    public var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
 }
 
 /// A downsampled image from `media/`, read off the main thread. Fills the space it gets.
 struct Thumbnail: View {
     let url: URL
-    @State private var image: UIImage?
+    @State private var image: CGImage?
 
     var body: some View {
         Group {
             if let image {
-                Image(uiImage: image).resizable().scaledToFill()
+                Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
-                Color(.secondarySystemFill)
+                Color.cardBackground
             }
         }
         .task(id: url) {
@@ -192,31 +200,56 @@ struct Thumbnail: View {
 }
 
 enum ThumbnailLoader {
-    private static let cache = NSCache<NSURL, UIImage>()
+    private static let cache = NSCache<NSURL, CGImage>()
 
-    static func load(_ url: URL, maxPixelSize: Int) async -> UIImage? {
+    static func load(_ url: URL, maxPixelSize: Int) async -> CGImage? {
         if let hit = cache.object(forKey: url as NSURL) { return hit }
-        let image = await Task.detached(priority: .utility) { () -> UIImage? in
+        let image = await Task.detached(priority: .utility) { () -> CGImage? in
             guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceShouldCacheImmediately: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
-            ]
-            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
-                return nil
-            }
-            return UIImage(cgImage: cg)
+            return thumbnail(source, maxPixelSize: maxPixelSize)
         }.value
         if let image { cache.setObject(image, forKey: url as NSURL) }
         return image
+    }
+
+    /// The small image that came with a cloud entry.
+    static func decode(_ data: Data) -> CGImage? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap { thumbnail($0, maxPixelSize: 700) }
+    }
+
+    /// Turned the right way up, as its metadata says.
+    private static func thumbnail(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ]
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+    }
+}
+
+extension Color {
+    static var cardBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .quaternarySystemFill)
+        #else
+        Color(uiColor: .secondarySystemBackground)
+        #endif
+    }
+
+    static var cardBorder: Color {
+        #if os(macOS)
+        Color(nsColor: .separatorColor)
+        #else
+        Color(uiColor: .separator).opacity(0.5)
+        #endif
     }
 }
 
 extension Color {
     /// `#rrggbb` or `#rrggbbaa`, as stored in `preview_text` for colors.
-    init?(hex: String?) {
+    public init?(hex: String?) {
         guard var s = hex?.trimmingCharacters(in: .whitespaces), s.hasPrefix("#") else { return nil }
         s.removeFirst()
         guard s.count == 6 || s.count == 8, let v = UInt64(s, radix: 16) else { return nil }

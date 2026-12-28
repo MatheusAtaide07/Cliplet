@@ -1,4 +1,5 @@
 import ClipletKit
+import ClipletUI
 import SwiftUI
 
 /// All boards: create, edit, delete, and tap one to see its entries.

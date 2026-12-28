@@ -2,6 +2,7 @@
 // Shared code for the Cliplet iOS app, its "Copy to clipboard history" action extension and the Mac app:
 // the local SQLite store (same schema as clipletLinux), classification, capture, search and
 // boards. ClipletCloud adds the Supabase sync; only the apps link it, so the extension stays small.
+// ClipletUI holds the views the iOS and Mac apps have in common.
 // The tests are in development/ClipletKitTests.
 import PackageDescription
 
@@ -11,6 +12,7 @@ let package = Package(
     products: [
         .library(name: "ClipletKit", targets: ["ClipletKit"]),
         .library(name: "ClipletCloud", targets: ["ClipletCloud"]),
+        .library(name: "ClipletUI", targets: ["ClipletUI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
@@ -28,5 +30,6 @@ let package = Package(
                 .product(name: "GRDB", package: "GRDB.swift"),
             ]
         ),
+        .target(name: "ClipletUI", dependencies: ["ClipletKit"]),
     ]
 )
