@@ -171,14 +171,24 @@ struct HistoryView: View {
         }
     }
 
+    /// Sending needs a connected project: without one, the option leads to connecting it.
     @ViewBuilder
     private func cloudButton(_ entry: EntrySummary) -> some View {
-        if model.cloud?.status.isConnected == true {
-            if entry.syncStatus == .localOnly {
-                Button("Send to cloud", systemImage: "icloud.and.arrow.up") { model.send(entry) }
-            } else if entry.syncStatus == .remoteOnly {
-                Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(entry) } }
+        let isConnected = model.cloud?.status.isConnected == true
+        switch entry.syncStatus {
+        case .localOnly:
+            Button("Send to database", systemImage: "icloud.and.arrow.up") {
+                if isConnected { model.send(entry) } else { sheet = .cloud }
             }
+            .disabled(model.cloud == nil)
+        case .pendingUpload:
+            Button("Waiting to be sent", systemImage: "arrow.up.circle") {}.disabled(true)
+        case .synced:
+            Button("In the database", systemImage: "checkmark.icloud") {}.disabled(true)
+        case .remoteOnly where isConnected:
+            Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(entry) } }
+        case .remoteOnly, .pendingDownload, .pendingRemoteDelete:
+            EmptyView()
         }
     }
 

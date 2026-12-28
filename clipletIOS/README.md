@@ -143,7 +143,7 @@ The `swift test` ones cover:
 5. Copy something anywhere, open Cliplet, tap **Paste** → a new entry (`source = clipboard`).
 6. Tap an entry and paste it in another app.
 7. Create a board (grid button), hold an entry → **Boards…**, then filter by it.
-8. Connect a Supabase project (cloud button), send an entry, and see it arrive on another device
+8. Connect a Supabase project (cloud button), hold an entry → **Send to database**, and see it arrive on another device
    using the same project.
 
 To inspect the simulator's database:
