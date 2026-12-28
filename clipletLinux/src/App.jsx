@@ -345,7 +345,7 @@ export default function App() {
       <main className="main">
         <header className="main-head">
           <div className="title">
-            {board ? (
+            {board && (
               <>
                 <span className="dot dot-lg" style={{ background: board.color }} />
                 <h1>{board.name}</h1>
@@ -358,8 +358,6 @@ export default function App() {
                   <Icon name="pencil" size={16} />
                 </button>
               </>
-            ) : (
-              <h1>Clipboard history</h1>
             )}
           </div>
           {loaded && (
