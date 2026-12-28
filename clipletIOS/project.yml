@@ -23,7 +23,7 @@ settings:
 
 packages:
   ClipletKit:
-    path: ClipletKit
+    path: ../ClipletKit # shared with clipletMac
 
 targets:
   Cliplet:

@@ -6,7 +6,13 @@ public enum Theme: String, CaseIterable, Identifiable, Sendable {
     case system, light, dark
 
     public static let key = "theme"
-    public static var defaults: UserDefaults { UserDefaults(suiteName: Paths.appGroup) ?? .standard }
+    public static var defaults: UserDefaults {
+        #if os(macOS)
+        .standard
+        #else
+        UserDefaults(suiteName: Paths.appGroup) ?? .standard
+        #endif
+    }
     public static var current: Theme { defaults.string(forKey: key).flatMap(Theme.init) ?? .system }
 
     public var id: Self { self }

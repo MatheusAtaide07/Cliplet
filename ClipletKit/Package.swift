@@ -1,13 +1,13 @@
 // swift-tools-version:5.10
-// Shared code for the Cliplet iOS app and its "Copy to clipboard history" action extension:
+// Shared code for the Cliplet iOS app, its "Copy to clipboard history" action extension and the Mac app:
 // the local SQLite store (same schema as clipletLinux), classification, capture, search and
-// boards. ClipletCloud adds the Supabase sync; only the app links it, so the extension stays small.
+// boards. ClipletCloud adds the Supabase sync; only the apps link it, so the extension stays small.
 // The tests are in development/ClipletKitTests.
 import PackageDescription
 
 let package = Package(
     name: "ClipletKit",
-    platforms: [.iOS(.v17), .macOS(.v14)], // macOS only so the tests run on the Mac
+    platforms: [.iOS(.v17), .macOS(.v14)],
     products: [
         .library(name: "ClipletKit", targets: ["ClipletKit"]),
         .library(name: "ClipletCloud", targets: ["ClipletCloud"]),

@@ -37,7 +37,7 @@ If a device is lost, replace the secret key in Supabase and enter the new one on
 ## Same database as the Linux app
 
 The history is a local SQLite file built from the **same schema** as clipletLinux:
-`ClipletKit/Sources/ClipletKit/Resources/schema.sql` is an exact copy of
+`../ClipletKit/Sources/ClipletKit/Resources/schema.sql` is an exact copy of
 `../clipletLinux/crates/core/schema.sql` (a test fails if they drift). It follows the same rules as
 the Linux app:
 
@@ -68,7 +68,7 @@ The database and media live in the App Group container `group.com.matheusataide.
 ```
 project.yml            XcodeGen spec (the .xcodeproj is generated, not committed)
 Config/                Base.xcconfig (+ your Local.xcconfig with the signing team)
-ClipletKit/            Swift package
+../ClipletKit/         Swift package, shared with the Mac app
   Sources/ClipletKit/    shared by the app and the extension (GRDB): Database, Store (capture +
                          dedup), Classify, Capture (share/paste), Search, Boards, ...
   Sources/ClipletCloud/  app only: Cloud (connecting, when passes run), SyncEngine (one sync

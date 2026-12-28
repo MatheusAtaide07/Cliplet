@@ -92,7 +92,7 @@ public final class Store: Sendable {
         self.inlineMax = Int(Swift.max(0, inlineMax))
     }
 
-    /// Opens the shared database in the App Group container.
+    /// Opens the database in `Paths.dataDir()`.
     public static func openShared(device: DeviceInfo, observesSuspension: Bool = false) throws -> Store {
         let dir = try Paths.dataDir()
         let pool = try ClipletDatabase.open(at: Paths.dbURL(in: dir), observesSuspension: observesSuspension)

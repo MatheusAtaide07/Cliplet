@@ -7,7 +7,7 @@ import UIKit
 /// This install of the app, as stored in `devices`.
 public struct DeviceInfo: Sendable, Equatable {
     public var name: String
-    /// `ios` or `ipados` (the schema also allows `macos` and `linux`).
+    /// `ios`, `ipados` or `macos` (the schema also allows `linux`).
     public var platform: String
 
     public init(name: String, platform: String) {
@@ -24,6 +24,13 @@ extension DeviceInfo {
         let device = UIDevice.current
         return DeviceInfo(name: device.name,
                           platform: device.userInterfaceIdiom == .pad ? "ipados" : "ios")
+    }
+}
+#elseif os(macOS)
+extension DeviceInfo {
+    /// This Mac, with the name it has in System Settings.
+    public static var current: DeviceInfo {
+        DeviceInfo(name: Host.current().localizedName ?? "Mac", platform: "macos")
     }
 }
 #endif
