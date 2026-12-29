@@ -14,18 +14,20 @@ struct HistoryView: View {
     @State private var deletingBoard: Board?
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
 
-    /// Room for the panel with a notice in it, and its shadow.
-    static let windowHeight: CGFloat = 440
+    /// Room for the panel with an entry in full and a notice in it, and its shadow.
+    static let windowHeight: CGFloat = 440 + entryHeight - cardSize
     static let closingTime = 0.18
     private static let cardSize: CGFloat = 236
+    private static let entryHeight: CGFloat = 460
     private static let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
     var body: some View {
         VStack(spacing: 0) {
             header
             notice
-            content.frame(height: Self.cardSize)
+            content.frame(height: isShowingEntry ? Self.entryHeight : Self.cardSize)
         }
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
@@ -34,10 +36,14 @@ struct HistoryView: View {
         .panelGlass(in: Self.shape)
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .offset(y: state.isShown || reduceMotion ? 0 : Self.windowHeight)
+        .animation(reduceMotion ? nil : .snappy, value: isShowingEntry)
+        .offset(y: state.isShown || reduceMotion ? 0 : isShowingEntry ? Self.windowHeight : 440)
         .opacity(state.isShown || !reduceMotion ? 1 : 0)
         .animation(state.isShown ? .spring(duration: 0.35, bounce: 0.15) : .easeIn(duration: Self.closingTime), value: state.isShown)
-        .onChange(of: model.filters) { model.reload() }
+        .onChange(of: model.filters) {
+            state.showing = nil // what was searched for is among the others
+            model.reload()
+        }
         .onChange(of: state.isSearching) { _, isSearching in
             // Closing the search ends it: nothing may stay filtered out of view.
             if !isSearching { model.filters = Filters(boardId: model.filters.boardId) }
@@ -123,10 +129,19 @@ struct HistoryView: View {
 
     // MARK: - Entries
 
+    private var isShowingEntry: Bool { state.showing != nil && state.editing == nil }
+
     @ViewBuilder
     private var content: some View {
         if let draft = state.editing {
             BoardEditor(model: model, draft: draft) { state.editing = nil }.id(draft.id)
+        } else if let opened = state.showing {
+            let entry = model.entries.first { $0.id == opened.id } ?? opened
+            EntryView(model: model, entry: entry, deleting: $deleting, copy: { pick(entry) },
+                      openLink: { openURL($0) }, connect: { openSettings(.cloud) }, back: { state.showing = nil }) {
+                boardsMenu(entry)
+            }
+            .id(opened.id)
         } else {
             entries.overlay { placeholder }
         }
@@ -155,20 +170,27 @@ struct HistoryView: View {
                       boards: model.boards.filter { entry.boardIds.contains($0.id) })
         }
         .buttonStyle(.plain)
+        .accessibilityAction(named: ShowEntryButton.title) { state.showing = entry }
         .contextMenu {
             Button("Copy", systemImage: "doc.on.doc") { pick(entry) }
-            Menu("Boards", systemImage: "square.grid.2x2") {
-                ForEach(model.boards) { board in
-                    Toggle(board.name, isOn: Binding(
-                        get: { entry.boardIds.contains(board.id) },
-                        set: { model.setBoard(board, member: $0, entryId: entry.id) }))
-                }
-                if !model.boards.isEmpty { Divider() }
-                Button("New board…") { state.editing = BoardDraft(entryId: entry.id) }
-            }
+            Button(ShowEntryButton.title, systemImage: ShowEntryButton.symbol) { state.showing = entry }
+            boardsMenu(entry)
             EntryCloudButton(entry: entry, model: model) { openSettings(.cloud) }
             Divider()
             EntryDeleteButton(entry: entry, model: model, asking: $deleting)
+        }
+        .overlay(alignment: .topTrailing) { ShowEntryButton { state.showing = entry } }
+    }
+
+    private func boardsMenu(_ entry: EntrySummary) -> some View {
+        Menu("Boards", systemImage: "square.grid.2x2") {
+            ForEach(model.boards) { board in
+                Toggle(board.name, isOn: Binding(
+                    get: { entry.boardIds.contains(board.id) },
+                    set: { model.setBoard(board, member: $0, entryId: entry.id) }))
+            }
+            if !model.boards.isEmpty { Divider() }
+            Button("New board…") { state.editing = BoardDraft(entryId: entry.id) }
         }
     }
 

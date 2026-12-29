@@ -150,6 +150,22 @@ final class StoreTests: XCTestCase {
         XCTAssertEqual(src?.textContent, "second")
     }
 
+    func testFullText() throws {
+        let s = try store()
+        func id(_ item: Item?) throws -> String {
+            guard case .new(let id, _, _, _) = try s.ingest(XCTUnwrap(item), source: .clipboard) else { throw ClipletError.noContent }
+            return id
+        }
+        let long = String(repeating: "ação ", count: 200) // more than the preview, less than a file
+        XCTAssertEqual(try s.fullText(id: id(s.textItem(long))), long)
+        let big = String(repeating: "0123456789", count: 10_000) // in a file
+        let bigId = try id(s.textItem(big))
+        XCTAssertNotNil(try s.clipSource(id: bigId)?.filePath)
+        XCTAssertEqual(try s.fullText(id: bigId), big)
+        XCTAssertEqual(try s.fullText(id: bigId, maxBytes: 10), "0123456789")
+        XCTAssertNil(try s.fullText(id: "missing"))
+    }
+
     func testRetentionKeepsRecentAndBoardEntries() throws {
         let s = try store()
         let day: Int64 = 24 * 60 * 60 * 1000

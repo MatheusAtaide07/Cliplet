@@ -10,7 +10,8 @@ boards and cloud sync are shared. It is meant to be a direct download, so it isn
 - **Panel**: ⇧⌘V in any app, or the paperclip in the menu bar, brings up a Liquid Glass panel from the
   bottom of the screen (a blurred one before macOS 26). Click an entry to copy it; the app you were in
   stays in front, ready to paste into. Right-click one to put it in boards, send it to the cloud or delete
-  it. Esc or a click outside closes the panel. Apps that use ⇧⌘V themselves don't get it while Cliplet is open.
+  it. The button in its corner opens it in full, to read and select; Esc goes back. Esc or a click
+  outside closes the panel. Apps that use ⇧⌘V themselves don't get it while Cliplet is open.
 - **Boards**: at the top of the panel, with **+** for a new one. Right-click one to edit or delete it.
 - **Search**: the magnifying glass opens the search and the filters by type, date and device. Closing it clears them.
 - **Menu bar**: right-click the paperclip to pause capturing, open the settings or quit.

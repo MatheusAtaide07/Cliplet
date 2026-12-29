@@ -201,6 +201,9 @@ public final class HistoryModel {
         }
     }
 
+    /// Whether it was just deleted, and that can still be undone.
+    public func isDeleting(_ entry: EntrySummary) -> Bool { deleting?.id == entry.id }
+
     public func undoDelete() {
         undoTimerOff()
         reload()

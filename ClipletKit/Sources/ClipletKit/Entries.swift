@@ -257,6 +257,17 @@ extension Store {
         try writer.read { try Entries.clipSource($0, id: id) }
     }
 
+    /// All the text of a text, link or color entry, or about its first `maxBytes` if it is so big that
+    /// it is in a file. Nil for the other kinds, and when the content is only in the cloud.
+    public func fullText(id: String, maxBytes: Int = .max) throws -> String? {
+        guard let source = try clipSource(id: id), [.text, .link, .color].contains(source.kind) else { return nil }
+        if let text = source.textContent { return text }
+        guard let url = source.filePath.flatMap(mediaURL) else { return nil }
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        return String(decoding: try file.read(upToCount: maxBytes) ?? Data(), as: UTF8.self)
+    }
+
     /// The entry was copied again: move it to the top.
     public func touch(id: String) throws {
         try writer.write { try ClipletDatabase.touch($0, id: id, nowMs: nowMs()) }

@@ -12,13 +12,14 @@ struct HistoryView: View {
     @State private var deleting: EntrySummary?
 
     private enum Sheet: Identifiable {
-        case boards, cloud, settings, entryBoards(EntrySummary)
+        case boards, cloud, settings, entry(EntrySummary), entryBoards(EntrySummary)
 
         var id: String {
             switch self {
             case .boards: "boards"
             case .cloud: "cloud"
             case .settings: "settings"
+            case .entry(let e): "entry " + e.id
             case .entryBoards(let e): e.id
             }
         }
@@ -37,6 +38,9 @@ struct HistoryView: View {
             case .boards: BoardsView(model: model)
             case .cloud: if let cloud = model.cloud { CloudView(model: model, cloud: cloud) }
             case .settings: SettingsView(model: model, theme: $theme)
+            case .entry(let entry):
+                EntryView(model: model, opened: entry, showBoards: { self.sheet = .entryBoards(entry) },
+                          connect: { self.sheet = .cloud })
             case .entryBoards(let entry): EntryBoardsView(model: model, entry: entry)
             }
         }
@@ -112,12 +116,17 @@ struct HistoryView: View {
                                   boards: model.boards.filter { entry.boardIds.contains($0.id) })
                     }
                     .buttonStyle(.plain)
+                    .accessibilityAction(named: ShowEntryButton.title) { sheet = .entry(entry) }
                     .contextMenu {
                         Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
+                        Button(ShowEntryButton.title, systemImage: ShowEntryButton.symbol) { sheet = .entry(entry) }
                         Button("Boards…", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }
                         EntryCloudButton(entry: entry, model: model) { sheet = .cloud }
                         EntryDeleteButton(entry: entry, model: model, asking: $deleting)
+                    } preview: {
+                        EntryPreview(model: model, entry: entry)
                     }
+                    .overlay(alignment: .topTrailing) { ShowEntryButton { sheet = .entry(entry) } }
                 }
             }
             .padding(.horizontal)

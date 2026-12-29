@@ -13,6 +13,8 @@ final class PanelState {
     var isSearching = false
     /// The board being made or changed, in place of the entries.
     var editing: BoardDraft?
+    /// The entry shown in full, in place of the others.
+    var showing: EntrySummary?
 }
 
 /// The paperclip in the menu bar, and the panel that it and ⇧⌘V bring up from the bottom of the
@@ -113,6 +115,7 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
         panel.title = "Cliplet"
         panel.delegate = self
         panel.onEscape = { [weak self] in self?.escape() }
+        panel.scrollsSideways = { state.showing == nil }
         let host = NSHostingView(rootView: HistoryView(
             model: model, capture: capture, state: state,
             pick: { [weak self] entry in self?.model.copy(entry) { self?.close() } },
@@ -147,10 +150,12 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
         }
     }
 
-    /// One step back: out of the board editor, out of the search, and then out of the panel.
+    /// One step back: out of the board editor, out of the entry shown in full, out of the search, and then out of the panel.
     private func escape() {
         if state.editing != nil {
             state.editing = nil
+        } else if state.showing != nil {
+            state.showing = nil
         } else if state.isSearching {
             state.isSearching = false
         } else {
@@ -173,13 +178,14 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
 /// Takes clicks and keys without bringing Cliplet to the front.
 private final class KeyPanel: NSPanel {
     var onEscape: () -> Void = {}
+    var scrollsSideways: () -> Bool = { true }
     override var canBecomeKey: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .keyDown where event.keyCode == kVK_Escape && !isComposing:
             onEscape()
-        case .scrollWheel:
+        case .scrollWheel where scrollsSideways():
             super.sendEvent(sideways(event))
         default:
             super.sendEvent(event)

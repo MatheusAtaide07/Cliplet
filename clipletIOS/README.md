@@ -7,7 +7,8 @@ iOS doesn't let apps watch the clipboard, so content gets into the history in tw
 - **The Paste button** in the app (the system `PasteButton`, so iOS shows no permission prompt).
 
 Entries are squares, two side by side, with their type at the top left. Tap one to put it back on the
-clipboard; hold it to put it in boards, send it to the cloud or delete it.
+clipboard. The button in its corner opens it in full, to read, select, share, put in boards, send to the
+cloud or delete; holding it shows a preview and the same actions.
 
 - **Search and filters**: words in the text, link or file name (accents don't matter, every word
   must match), plus type, board, date and device. They all combine.
