@@ -5,13 +5,13 @@ import SwiftUI
 public struct CloudForm: View {
     let model: HistoryModel
     let cloud: CloudModel
-    let copySetupSQL: (() -> Void)?
+    let copy: (String) -> Void
 
-    /// `copySetupSQL`: puts the SQL that prepares a new project on the clipboard, where the app has it.
-    public init(model: HistoryModel, cloud: CloudModel, copySetupSQL: (() -> Void)? = nil) {
+    /// `copy` puts a text on the clipboard: the SQL that prepares a new project.
+    public init(model: HistoryModel, cloud: CloudModel, copy: @escaping (String) -> Void) {
         self.model = model
         self.cloud = cloud
-        self.copySetupSQL = copySetupSQL
+        self.copy = copy
     }
 
     public var body: some View {
@@ -23,12 +23,24 @@ public struct CloudForm: View {
             }
         }
         .formStyle(.grouped)
+        .banner(model)
+    }
+
+    /// The same file as the Linux app's, put in the app when it is built.
+    private func copySetupSQL() {
+        do {
+            guard let url = Bundle.main.url(forResource: "setup", withExtension: "sql") else { throw CocoaError(.fileNoSuchFile) }
+            copy(try String(contentsOf: url, encoding: .utf8))
+            model.flash("Copied. Run it in Supabase's SQL Editor.")
+        } catch {
+            model.flash(error.localizedDescription)
+        }
     }
 }
 
 private struct ConnectView: View {
     let cloud: CloudModel
-    let copySetupSQL: (() -> Void)?
+    let copySetupSQL: () -> Void
     @State private var url = ""
     @State private var key = ""
     @State private var error: String?
@@ -52,13 +64,13 @@ private struct ConnectView: View {
             } header: {
                 Text("Your Supabase project")
             } footer: {
-                if let copySetupSQL {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("The same project and key as in Cliplet on your other devices. In a new project, first run Cliplet's setup SQL in its SQL Editor.")
-                        Button("Copy setup SQL", action: copySetupSQL)
-                    }
-                } else {
-                    Text("The same project and key as in Cliplet on your other devices. In a new project, first run Cliplet's setup SQL in the SQL Editor: on Linux, Settings → Cloud sync → Show setup SQL, or on a Mac, Settings → Cloud → Copy setup SQL.")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("The same project and key as in Cliplet on your other devices. In a new project, first run Cliplet's setup SQL in its SQL Editor.")
+                    Button("Copy setup SQL", action: copySetupSQL)
+                        #if os(iOS)
+                        .font(.subheadline)
+                        .frame(minHeight: 44)
+                        #endif
                 }
             }
             Section {

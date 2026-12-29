@@ -37,9 +37,14 @@ public final class HistoryModel {
     public private(set) var openError: String?
     /// A short message shown at the bottom ("Copied", "Saved to Cliplet"…).
     public private(set) var banner: String?
-    /// The entry just deleted, while that can be undone. Until then it is only hidden, so its boards
-    /// and file are still there, and nothing has gone to the cloud.
-    public private(set) var deleting: Deletion?
+    /// Counts what was put back on the clipboard, for the haptic feedback.
+    public private(set) var copies = 0
+    /// The entries just deleted, while that can be undone. Until then they are only hidden, so their
+    /// boards and files are still there, and nothing has gone to the cloud.
+    public private(set) var deleting: [Deletion] = []
+    /// The entries selected to copy or delete together, in the order they were selected. Nil when not
+    /// selecting. A search or filter doesn't change it, so entries can be looked up one after the other.
+    public private(set) var selection: [EntrySummary]?
     /// After how many days without use an entry is deleted. 0 = never.
     public private(set) var retentionDays = Int(Retention.defaultDays)
 
@@ -52,12 +57,12 @@ public final class HistoryModel {
 
     /// Nil until `start`, or when it can't be opened.
     @ObservationIgnored public private(set) var store: Store?
-    @ObservationIgnored private let putOnClipboard: (ClipSource, Store) throws -> Void
+    @ObservationIgnored private let putOnClipboard: ([ClipSource], Store) throws -> Void
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
     @ObservationIgnored private var deleteTask: Task<Void, Never>?
 
-    /// `clipboard` puts an entry's stored content on the system clipboard.
-    public init(clipboard: @escaping (ClipSource, Store) throws -> Void) {
+    /// `clipboard` puts the stored content of one or more entries on the system clipboard, in order.
+    public init(clipboard: @escaping ([ClipSource], Store) throws -> Void) {
         putOnClipboard = clipboard
     }
 
@@ -95,10 +100,12 @@ public final class HistoryModel {
             if let id = filters.boardId, !boards.contains(where: { $0.id == id }) { filters.boardId = nil }
             if let id = filters.deviceId, !devices.contains(where: { $0.id == id }) { filters.deviceId = nil }
             // Copied or saved again meanwhile: it stays.
-            if let deleting, let now = try store.entry(id: deleting.id), now.lastUsedAt > deleting.lastUsedAt {
-                undoTimerOff()
-            }
-            entries = try store.search(filters.query).filter { $0.id != deleting?.id }
+            let kept = try deleting.filter { try store.entry(id: $0.id).map { $0.lastUsedAt } ?? 0 > $0.lastUsedAt }.map(\.id)
+            if !kept.isEmpty { deleting.removeAll { kept.contains($0.id) } }
+            let hidden = Set(deleting.map(\.id))
+            entries = try store.search(filters.query).filter { !hidden.contains($0.id) }
+            // As they are now, without the ones that are gone.
+            selection = try selection?.compactMap { hidden.contains($0.id) ? nil : try store.entry(id: $0.id) }
         } catch {
             flash(error.localizedDescription)
         }
@@ -132,27 +139,37 @@ public final class HistoryModel {
     /// Puts an entry back on the clipboard and moves it to the top (Linux's `copy_entry`). If
     /// its content is only in the cloud, it is downloaded first. `whenCopied` runs if it worked.
     public func copy(_ entry: EntrySummary, whenCopied: @escaping () -> Void = {}) {
-        guard entry.needsDownload else {
-            if putBack(entry.id) { whenCopied() }
+        copy([entry], whenCopied: whenCopied)
+    }
+
+    /// Several go on the clipboard together, in this order, and stop being selected.
+    public func copy(_ entries: [EntrySummary], whenCopied: @escaping () -> Void = {}) {
+        let ids = entries.map(\.id), missing = entries.filter(\.needsDownload)
+        guard !missing.isEmpty else {
+            if putBack(ids) { whenCopied() }
             return
         }
         Task {
-            if await download(entry), putBack(entry.id) { whenCopied() }
+            for entry in missing { guard await download(entry) else { return } }
+            if putBack(ids) { whenCopied() }
         }
     }
 
-    private func putBack(_ id: String) -> Bool {
-        guard let store else { return false }
+    private func putBack(_ ids: [String]) -> Bool {
+        guard let store, !ids.isEmpty else { return false }
         do {
-            guard let src = try store.clipSource(id: id) else {
-                flash("This entry no longer exists")
+            let sources = try ids.compactMap { try store.clipSource(id: $0) }
+            guard sources.count == ids.count else {
+                flash(ids.count == 1 ? "This entry no longer exists" : "Some of these entries no longer exist")
                 reload()
                 return false
             }
-            try putOnClipboard(src, store)
-            try store.touch(id: id)
+            try putOnClipboard(sources, store)
+            try store.touch(ids: ids)
+            selection = nil
             reload()
-            flash("Copied")
+            flash(ids.count == 1 ? "Copied" : "Copied \(ids.count) entries")
+            copies += 1
             return true
         } catch {
             flash(error.localizedDescription)
@@ -185,16 +202,43 @@ public final class HistoryModel {
         if change({ try $0.queueUpload(id: entry.id) }) { flash("Sending to the cloud") }
     }
 
-    /// Hides an entry, and deletes it when the time to undo that is over.
-    public func delete(_ entry: EntrySummary, everywhere: Bool = false) {
+    // MARK: - Selecting
+
+    public func startSelecting(_ entry: EntrySummary? = nil) { selection = entry.map { [$0] } ?? [] }
+
+    public func stopSelecting() { selection = nil }
+
+    /// Selects an entry after the others, or leaves it out again.
+    public func toggleSelected(_ entry: EntrySummary) {
+        if selectedPosition(entry) == nil {
+            selection = (selection ?? []) + [entry]
+        } else {
+            selection?.removeAll { $0.id == entry.id }
+        }
+    }
+
+    /// 1 for the first one selected. Nil if it isn't.
+    public func selectedPosition(_ entry: EntrySummary) -> Int? {
+        selection?.firstIndex { $0.id == entry.id }.map { $0 + 1 }
+    }
+
+    // MARK: - Deleting
+
+    public func delete(_ entry: EntrySummary, everywhere: Bool = false) { delete([entry], everywhere: everywhere) }
+
+    /// Hides entries, and deletes them when the time to undo that is over.
+    public func delete(_ entries: [EntrySummary], everywhere: Bool = false) {
         finishDeleting()
-        guard let now = try? store?.entry(id: entry.id) else { return reload() } // gone already
-        // One that isn't in the cloud may be sent there by a sync meanwhile. That copy goes too.
-        let wasOnlyHere = entry.syncStatus == .localOnly || entry.syncStatus == .pendingUpload
-        deleting = Deletion(id: entry.id, everywhere: everywhere || wasOnlyHere, lastUsedAt: now.lastUsedAt)
+        selection = nil
+        deleting = entries.compactMap { entry in
+            guard let now = try? store?.entry(id: entry.id) else { return nil } // gone already
+            // One that isn't in the cloud may be sent there by a sync meanwhile. That copy goes too.
+            return Deletion(id: entry.id, everywhere: everywhere || !entry.isInCloud, lastUsedAt: now.lastUsedAt)
+        }
+        guard !deleting.isEmpty else { return reload() }
         banner = nil
         reload()
-        AccessibilityNotification.Announcement("Deleted. Undo is at the bottom of the screen.").post()
+        AccessibilityNotification.Announcement("\(deletedMessage). Undo is at the bottom of the screen.").post()
         deleteTask = Task { [weak self] in
             try? await Task.sleep(for: Self.undoTime)
             if !Task.isCancelled { self?.finishDeleting() }
@@ -202,25 +246,32 @@ public final class HistoryModel {
     }
 
     /// Whether it was just deleted, and that can still be undone.
-    public func isDeleting(_ entry: EntrySummary) -> Bool { deleting?.id == entry.id }
+    public func isDeleting(_ entry: EntrySummary) -> Bool { deleting.contains { $0.id == entry.id } }
+
+    var deletedMessage: String { deleting.count == 1 ? "Deleted" : "Deleted \(deleting.count) entries" }
 
     public func undoDelete() {
         undoTimerOff()
         reload()
     }
 
-    /// Deletes the entry waiting to be, without more time to undo it. Also for when the app goes away.
+    /// Deletes the entries waiting to be, without more time to undo it. Also for when the app goes away.
     public func finishDeleting() {
-        guard let deletion = deleting, let store else { return }
+        guard !deleting.isEmpty else { return }
+        let deletions = deleting
         undoTimerOff()
-        // Nil if it is gone already, for instance deleted by another device.
-        guard let now = try? store.entry(id: deletion.id), now.lastUsedAt <= deletion.lastUsedAt else { return reload() }
-        change { try $0.delete(id: deletion.id, everywhere: deletion.everywhere) }
+        change { store in
+            for deletion in deletions {
+                // Nil if it is gone already, for instance deleted by another device.
+                guard let now = try store.entry(id: deletion.id), now.lastUsedAt <= deletion.lastUsedAt else { continue }
+                try store.delete(id: deletion.id, everywhere: deletion.everywhere)
+            }
+        }
     }
 
     private func undoTimerOff() {
         deleteTask?.cancel()
-        deleting = nil
+        deleting = []
     }
 
     /// Longer for people who need more time to get to the button.
@@ -274,9 +325,12 @@ public final class HistoryModel {
         Set((try? store?.entry(id: id))??.boardIds ?? [])
     }
 
-    /// Shows a short message for two seconds.
+    /// Shows a short message for two seconds. VoiceOver says it, also over what it is saying then.
     public func flash(_ message: String) {
         banner = message
+        var spoken = AttributedString(message)
+        spoken.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(spoken).post()
         bannerTask?.cancel()
         bannerTask = Task {
             try? await Task.sleep(for: .seconds(2))

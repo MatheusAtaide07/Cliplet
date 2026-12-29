@@ -56,7 +56,7 @@ final class GridTests: XCTestCase {
         XCTAssertTrue(app.buttons["Boards…"].waitForExistence(timeout: 5))
         try shot("menu")
         // Without a project, sending leads to connecting one
-        app.buttons["Send to database"].firstMatch.tap()
+        app.buttons["Send to cloud"].firstMatch.tap()
         XCTAssertTrue(app.textFields["Project URL"].waitForExistence(timeout: 8))
         app.buttons["Done"].firstMatch.tap()
         XCTAssertTrue(app.textFields["Project URL"].waitForNonExistence(timeout: 5))

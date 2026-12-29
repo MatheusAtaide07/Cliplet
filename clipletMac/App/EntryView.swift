@@ -6,7 +6,7 @@ import SwiftUI
 struct EntryView<Boards: View>: View {
     let model: HistoryModel
     let entry: EntrySummary
-    @Binding var deleting: EntrySummary?
+    @Binding var deleting: [EntrySummary]
     let copy: () -> Void
     let openLink: (URL) -> Void
     let connect: () -> Void
@@ -25,7 +25,7 @@ struct EntryView<Boards: View>: View {
                 if let link { Button("Open link", systemImage: "safari") { openLink(link) } }
                 boards.fixedSize()
                 EntryCloudButton(entry: entry, model: model, connect: connect)
-                EntryDeleteButton(entry: entry, model: model, asking: $deleting)
+                EntryDeleteButton(entries: [entry], model: model, asking: $deleting)
                 Button("Copy", systemImage: "doc.on.doc", action: copy)
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)

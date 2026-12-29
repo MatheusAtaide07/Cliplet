@@ -49,7 +49,7 @@ final class ThemeTests: XCTestCase {
         choose("Dark")
         try await assertDark(true)
         try shot("\(device)-dark-list")
-        for sheet in ["Boards", "Cloud"] {
+        for sheet in ["Boards", "Cloud sync"] {
             app.buttons[sheet].firstMatch.tap()
             try await assertDark(true)
             try shot("\(device)-dark-\(sheet.lowercased())")

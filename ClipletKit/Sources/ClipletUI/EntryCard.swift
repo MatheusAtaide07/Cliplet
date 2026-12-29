@@ -9,10 +9,15 @@ public struct EntryCard: View {
     let entry: EntrySummary
     let imageURL: URL?
     let boards: [Board]
+    let isSelecting: Bool
+    let position: Int?
     @Environment(\.dynamicTypeSize) private var textSize
 
-    /// `imageURL`: the file of an image entry, if it is on this device.
-    public init(entry: EntrySummary, imageURL: URL?, boards: [Board] = []) {
+    /// `imageURL`: the file of an image entry, if it is on this device. While `isSelecting`, the card
+    /// shows its `position` among the selected ones, or that it isn't one.
+    public init(entry: EntrySummary, imageURL: URL?, boards: [Board] = [], isSelecting: Bool = false, position: Int? = nil) {
+        self.isSelecting = isSelecting
+        self.position = position
         self.entry = entry
         self.imageURL = imageURL
         self.boards = boards
@@ -23,14 +28,47 @@ public struct EntryCard: View {
     public var body: some View {
         card
             .clipShape(Self.shape)
-            .overlay { Self.shape.strokeBorder(Color.cardBorder, lineWidth: 0.5) }
+            .overlay {
+                if position == nil {
+                    Self.shape.strokeBorder(Color.cardBorder, lineWidth: 0.5)
+                } else {
+                    Self.shape.strokeBorder(.tint, lineWidth: 3)
+                }
+            }
+            .overlay(alignment: .topTrailing) { if isSelecting { mark } }
             .contentShape(Self.shape)
             #if os(iOS)
             .contentShape(.contextMenuPreview, Self.shape)
             #endif
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spokenLabel)
-            .accessibilityHint(entry.needsDownload ? "Downloads it and copies it to the clipboard" : "Copies it to the clipboard")
+            .accessibilityValue(position.map { "Number \($0)" } ?? "")
+            .accessibilityHint(hint)
+            .accessibilityAddTraits(position == nil ? [] : .isSelected)
+    }
+
+    private var hint: String {
+        if isSelecting { return position == nil ? "Selects it" : "Leaves it out of the selection" }
+        return entry.needsDownload ? "Downloads it and copies it to the clipboard" : "Copies it to the clipboard"
+    }
+
+    /// In place of the button that opens it in full, and as big.
+    private var mark: some View {
+        Text(position.map(String.init) ?? " ")
+            .font(.footnote.weight(.bold).monospacedDigit())
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .frame(minWidth: 26, minHeight: 26)
+            .background {
+                if position == nil {
+                    Capsule().fill(.regularMaterial)
+                    Capsule().strokeBorder(.secondary, lineWidth: 1.5)
+                } else {
+                    Capsule().fill(.tint)
+                }
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(9)
     }
 
     private var isLargeText: Bool { textSize.isAccessibilitySize }
@@ -52,7 +90,11 @@ public struct EntryCard: View {
 
     private var details: some View {
         VStack(alignment: .leading, spacing: 8) {
-            badge(Label(entry.kind.label, systemImage: entry.kind.symbol).labelStyle(CompactLabelStyle()))
+            badge(Label { Text(entry.kind.label) } icon: {
+                // Blue marks a link; its text isn't, small blue text is too faint on a light card.
+                Image(systemName: entry.kind.symbol)
+                    .foregroundStyle(entry.kind == .link ? AnyShapeStyle(.tint) : AnyShapeStyle(.foreground))
+            }.labelStyle(CompactLabelStyle()))
                 .font(.caption.weight(.semibold))
             preview
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -100,10 +142,8 @@ public struct EntryCard: View {
     @ViewBuilder
     private var preview: some View {
         switch entry.kind {
-        case .text:
+        case .text, .link:
             Text(entry.title).font(.subheadline).lineLimit(isLargeText ? 8 : nil)
-        case .link:
-            Text(entry.title).font(.subheadline).lineLimit(isLargeText ? 8 : nil).foregroundStyle(.tint)
         case .color:
             badge(Text(entry.title).lineLimit(1)).font(.subheadline.monospaced())
         case .image where isFilled:
@@ -119,7 +159,7 @@ public struct EntryCard: View {
 
     /// Over an image or a color, a label needs its own background to be readable.
     @ViewBuilder
-    private func badge(_ content: some View, style: HierarchicalShapeStyle = .secondary) -> some View {
+    private func badge(_ content: some View, style: Color = .cardDetails) -> some View {
         if isFilled {
             content
                 .padding(.horizontal, 8)
@@ -132,11 +172,26 @@ public struct EntryCard: View {
 
     // MARK: - Details
 
+    /// With the name of the first board, if there is room for it.
+    @ViewBuilder
     private var footer: some View {
+        if let first = boards.first {
+            ViewThatFits(in: .horizontal) {
+                footer(boardName: first.name)
+                footer(boardName: nil)
+            }
+        } else {
+            footer(boardName: nil)
+        }
+    }
+
+    private func footer(boardName: String?) -> some View {
         HStack(spacing: 5) {
             ForEach(boards) { board in
                 Circle().fill(Color(hex: board.color) ?? .gray).frame(width: 8, height: 8)
+                if let boardName, board.id == boards.first?.id { Text(boardName).lineLimit(1) }
             }
+            if boardName != nil { Text("·") }
             Text(entry.time).lineLimit(isLargeText ? 2 : 1)
             if !isFilled { Spacer(minLength: 0) }
             if entry.syncStatus == .pendingDownload {
@@ -261,6 +316,9 @@ extension Color {
         Color(uiColor: .secondarySystemBackground)
         #endif
     }
+
+    /// The type, boards and time on a card. `.secondary` is too faint for text this small.
+    static var cardDetails: Color { .primary.opacity(0.7) }
 
     static var chipBackground: Color {
         #if os(macOS)

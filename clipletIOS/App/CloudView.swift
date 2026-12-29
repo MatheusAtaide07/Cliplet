@@ -9,8 +9,8 @@ struct CloudView: View {
 
     var body: some View {
         NavigationStack {
-            CloudForm(model: model, cloud: cloud)
-                .navigationTitle("Cloud")
+            CloudForm(model: model, cloud: cloud) { Pasteboard.put($0) }
+                .navigationTitle("Cloud sync")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }

@@ -77,7 +77,7 @@ final class FlowTests: XCTestCase {
         tap(app.buttons["Done"])
 
         // The project, with a wrong address and a wrong key first
-        tap(app.buttons["Cloud"])
+        tap(app.buttons["Cloud sync"])
         try shot("connect")
         let urlField = app.textFields["Project URL"], keyField = app.textFields["Secret key"]
         func retype(_ field: XCUIElement, over old: Int, _ text: String) {
@@ -196,7 +196,7 @@ final class FlowTests: XCTestCase {
         // Still connected after a relaunch, until it disconnects
         app.terminate()
         app.launch()
-        tap(app.buttons["Cloud"])
+        tap(app.buttons["Cloud sync"])
         assertShows("This device")
         try await Task.sleep(for: .seconds(2)) // the first sync
         XCTAssertFalse(has("couldn’t be completed").exists)

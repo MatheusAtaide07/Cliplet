@@ -3,14 +3,14 @@ import ClipletUI
 import SwiftUI
 
 /// The panel at the bottom of the screen: search, the boards and the settings along the top, and
-/// the entries as a row of squares. A click copies one.
+/// the entries as a row of squares. A click copies one, or selects it while selecting.
 struct HistoryView: View {
     @Bindable var model: HistoryModel
     @Bindable var capture: ClipboardCapture
     @Bindable var state: PanelState
-    let pick: (EntrySummary) -> Void
+    let pick: ([EntrySummary]) -> Void
     let openSettings: (SettingsTab) -> Void
-    @State private var deleting: EntrySummary?
+    @State private var deleting: [EntrySummary] = []
     @State private var deletingBoard: Board?
     @FocusState private var searchFocused: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,13 +72,46 @@ struct HistoryView: View {
                     .buttonStyle(BarButtonStyle())
                     .help("New board")
             }
-            Button("Settings", systemImage: "gearshape") { openSettings(.general) }
-                .buttonStyle(BarButtonStyle())
-                .help("Settings")
+            trailing
         }
         .padding(.horizontal, 14)
         .frame(height: 56)
+        .animation(.snappy, value: model.selection == nil)
         .animation(.snappy, value: state.isSearching)
+    }
+
+    /// Selecting and the settings, or what to do with the selected entries.
+    @ViewBuilder
+    private var trailing: some View {
+        if let selection = model.selection, state.editing == nil {
+            HStack(spacing: 8) {
+                Text(selection.isEmpty ? "Select entries" : "\(selection.count) selected")
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                EntryDeleteButton(entries: selection, model: model, asking: $deleting)
+                Button("Copy", systemImage: "doc.on.doc") {
+                    // Read now: with Return, this may be the action from when fewer were selected.
+                    if let now = model.selection { pick(now) }
+                }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(state.isSearching ? nil : .defaultAction) // Return there is for the search
+                    .disabled(selection.isEmpty)
+                Button("Done") { model.stopSelecting() }
+            }
+            .fixedSize()
+        } else {
+            HStack(spacing: 4) {
+                Button("Select", systemImage: "checkmark.circle") {
+                    state.showing = nil
+                    model.startSelecting()
+                }
+                .help("Select several entries (or ⌘-click them)")
+                .disabled(model.entries.isEmpty)
+                Button("Settings", systemImage: "gearshape") { openSettings(.general) }
+                    .help("Settings")
+            }
+            .buttonStyle(BarButtonStyle())
+        }
     }
 
     private var search: some View {
@@ -137,7 +170,7 @@ struct HistoryView: View {
             BoardEditor(model: model, draft: draft) { state.editing = nil }.id(draft.id)
         } else if let opened = state.showing {
             let entry = model.entries.first { $0.id == opened.id } ?? opened
-            EntryView(model: model, entry: entry, deleting: $deleting, copy: { pick(entry) },
+            EntryView(model: model, entry: entry, deleting: $deleting, copy: { pick([entry]) },
                       openLink: { openURL($0) }, connect: { openSettings(.cloud) }, back: { state.showing = nil }) {
                 boardsMenu(entry)
             }
@@ -162,24 +195,40 @@ struct HistoryView: View {
         }
     }
 
+    @ViewBuilder
     private func card(_ entry: EntrySummary) -> some View {
+        if model.selection == nil {
+            cardButton(entry)
+                .accessibilityAction(named: ShowEntryButton.title) { state.showing = entry }
+                .contextMenu {
+                    Button("Copy", systemImage: "doc.on.doc") { pick([entry]) }
+                    Button(ShowEntryButton.title, systemImage: ShowEntryButton.symbol) { state.showing = entry }
+                    Button("Select", systemImage: "checkmark.circle") { model.startSelecting(entry) }
+                    boardsMenu(entry)
+                    EntryCloudButton(entry: entry, model: model) { openSettings(.cloud) }
+                    Divider()
+                    EntryDeleteButton(entries: [entry], model: model, asking: $deleting)
+                }
+                .overlay(alignment: .topTrailing) { ShowEntryButton { state.showing = entry } }
+        } else {
+            cardButton(entry)
+        }
+    }
+
+    /// A click copies it. A ⌘-click, or any while selecting, selects it.
+    private func cardButton(_ entry: EntrySummary) -> some View {
         Button {
-            pick(entry)
+            if model.selection != nil || NSEvent.modifierFlags.contains(.command) {
+                model.toggleSelected(entry)
+            } else {
+                pick([entry])
+            }
         } label: {
             EntryCard(entry: entry, imageURL: model.imageURL(for: entry),
-                      boards: model.boards.filter { entry.boardIds.contains($0.id) })
+                      boards: model.boards.filter { entry.boardIds.contains($0.id) },
+                      isSelecting: model.selection != nil, position: model.selectedPosition(entry))
         }
         .buttonStyle(.plain)
-        .accessibilityAction(named: ShowEntryButton.title) { state.showing = entry }
-        .contextMenu {
-            Button("Copy", systemImage: "doc.on.doc") { pick(entry) }
-            Button(ShowEntryButton.title, systemImage: ShowEntryButton.symbol) { state.showing = entry }
-            boardsMenu(entry)
-            EntryCloudButton(entry: entry, model: model) { openSettings(.cloud) }
-            Divider()
-            EntryDeleteButton(entry: entry, model: model, asking: $deleting)
-        }
-        .overlay(alignment: .topTrailing) { ShowEntryButton { state.showing = entry } }
     }
 
     private func boardsMenu(_ entry: EntrySummary) -> some View {

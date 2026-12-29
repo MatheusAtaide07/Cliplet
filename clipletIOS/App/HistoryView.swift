@@ -9,7 +9,7 @@ struct HistoryView: View {
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dynamicTypeSize) private var textSize
     @State private var sheet: Sheet?
-    @State private var deleting: EntrySummary?
+    @State private var deleting: [EntrySummary] = []
 
     private enum Sheet: Identifiable {
         case boards, cloud, settings, entry(EntrySummary), entryBoards(EntrySummary)
@@ -28,7 +28,8 @@ struct HistoryView: View {
     var body: some View {
         NavigationStack {
             content
-                .navigationBarTitleDisplayMode(.inline) // no title: keeps its space from being reserved
+                .navigationTitle(title)
+                .navigationBarTitleDisplayMode(.inline) // keeps space from being reserved when there is no title
                 .toolbar { toolbar }
                 .banner(model)
         }
@@ -45,22 +46,42 @@ struct HistoryView: View {
             }
         }
         .deleteConfirmation($deleting, model: model)
+        .sensoryFeedback(.success, trigger: model.copies)
+        .sensoryFeedback(.selection, trigger: model.selection?.count)
+    }
+
+    private var title: String {
+        guard let selection = model.selection else { return "" }
+        return selection.isEmpty ? "Select entries" : "\(selection.count) selected"
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .topBarLeading) {
-            Button("Cloud", systemImage: model.cloudSymbol) { sheet = .cloud }
-                .disabled(model.cloud == nil)
+        if model.selection == nil {
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Cloud sync", systemImage: model.cloudSymbol) { sheet = .cloud }
+                    .disabled(model.cloud == nil)
+            }
+            ToolbarItem(placement: .topBarLeading) {
+                Button("Settings", systemImage: "gearshape") { sheet = .settings }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Select") { model.startSelecting() }.disabled(model.entries.isEmpty)
+            }
+        } else {
+            ToolbarItem(placement: .topBarTrailing) { Button("Done") { model.stopSelecting() } }
         }
-        ToolbarItem(placement: .topBarLeading) {
-            Button("Settings", systemImage: "gearshape") { sheet = .settings }
-        }
-        // Along the bottom: paste, search, boards. From iOS 26 the system draws them in Liquid Glass,
+        // Along the bottom: paste, search, boards. While selecting: copy, search, delete. From iOS 26 the system draws them in Liquid Glass,
         // the spacers keep each in its own shape, and the search field moves up with the keyboard.
         ToolbarItem(placement: .bottomBar) {
-            PasteControl(types: Capture.pasteTypes) { model.paste($0) }
-                .padding(-PasteControl.barPadding)
+            if let selection = model.selection {
+                Button("Copy") { model.copy(selection) }
+                    .fontWeight(.semibold)
+                    .disabled(selection.isEmpty)
+            } else {
+                PasteControl(types: Capture.pasteTypes) { model.paste($0) }
+                    .padding(-PasteControl.barPadding)
+            }
         }
         if #available(iOS 26, *) {
             ToolbarSpacer(.flexible, placement: .bottomBar)
@@ -70,7 +91,11 @@ struct HistoryView: View {
             ToolbarItem(placement: .bottomBar) { Spacer() } // the search field stays at the top
         }
         ToolbarItem(placement: .bottomBar) {
-            Button("Boards", systemImage: "square.grid.2x2") { sheet = .boards }
+            if let selection = model.selection {
+                EntryDeleteButton(entries: selection, model: model, asking: $deleting)
+            } else {
+                Button("Boards", systemImage: "square.grid.2x2") { sheet = .boards }
+            }
         }
     }
 
@@ -106,37 +131,50 @@ struct HistoryView: View {
 
     private var grid: some View {
         ScrollView {
-            FilterBar(model: model)
             LazyVGrid(columns: columns, spacing: 12) {
                 ForEach(model.entries) { entry in
-                    Button {
-                        model.copy(entry)
-                    } label: {
-                        EntryCard(entry: entry, imageURL: model.imageURL(for: entry),
-                                  boards: model.boards.filter { entry.boardIds.contains($0.id) })
+                    if model.selection == nil {
+                        card(entry)
+                            .accessibilityAction(named: ShowEntryButton.title) { sheet = .entry(entry) }
+                            .contextMenu {
+                                Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
+                                Button(ShowEntryButton.title, systemImage: ShowEntryButton.symbol) { sheet = .entry(entry) }
+                                Button("Select", systemImage: "checkmark.circle") { model.startSelecting(entry) }
+                                Button("Boards…", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }
+                                EntryCloudButton(entry: entry, model: model) { sheet = .cloud }
+                                EntryDeleteButton(entries: [entry], model: model, asking: $deleting)
+                            } preview: {
+                                EntryPreview(model: model, entry: entry)
+                            }
+                            .overlay(alignment: .topTrailing) { ShowEntryButton { sheet = .entry(entry) } }
+                    } else {
+                        card(entry)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAction(named: ShowEntryButton.title) { sheet = .entry(entry) }
-                    .contextMenu {
-                        Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
-                        Button(ShowEntryButton.title, systemImage: ShowEntryButton.symbol) { sheet = .entry(entry) }
-                        Button("Boards…", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }
-                        EntryCloudButton(entry: entry, model: model) { sheet = .cloud }
-                        EntryDeleteButton(entry: entry, model: model, asking: $deleting)
-                    } preview: {
-                        EntryPreview(model: model, entry: entry)
-                    }
-                    .overlay(alignment: .topTrailing) { ShowEntryButton { sheet = .entry(entry) } }
                 }
             }
             .padding(.horizontal)
             .padding(.bottom)
             if model.entries.isEmpty { empty }
         }
+        // Always in view, so a filtered list doesn't look like the whole history.
+        .pinnedOnTop { FilterBar(model: model) }
         .refreshable {
             model.reload()
             try? await model.cloud?.syncNow(retryFailed: true)
         }
+    }
+
+    /// A tap copies it, or selects it.
+    private func card(_ entry: EntrySummary) -> some View {
+        let isSelecting = model.selection != nil
+        return Button {
+            if isSelecting { model.toggleSelected(entry) } else { model.copy(entry) }
+        } label: {
+            EntryCard(entry: entry, imageURL: model.imageURL(for: entry),
+                      boards: model.boards.filter { entry.boardIds.contains($0.id) },
+                      isSelecting: isSelecting, position: model.selectedPosition(entry))
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
@@ -158,6 +196,18 @@ struct HistoryView: View {
                     Text("\nEntries you don't use for \(model.retentionDays) days are deleted, unless they are in a board. You can change this in Settings.")
                 }
             }
+        }
+    }
+}
+
+extension View {
+    /// Keeps `bar` above what scrolls. From iOS 26 the system blurs what goes under it.
+    @ViewBuilder
+    fileprivate func pinnedOnTop(@ViewBuilder _ bar: () -> some View) -> some View {
+        if #available(iOS 26, *) {
+            safeAreaBar(edge: .top, spacing: 0, content: bar)
+        } else {
+            safeAreaInset(edge: .top, spacing: 0) { bar().background(.bar) }
         }
     }
 }

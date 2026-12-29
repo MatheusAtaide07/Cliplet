@@ -125,6 +125,46 @@ final class MacClipboardTests: XCTestCase {
         XCTAssertNil(MacClipboard.read(clipboard))
     }
 
+    func testCopyingSeveral() throws {
+        func put(_ entries: [EntrySummary]) throws {
+            try MacClipboard.put(entries.map { try XCTUnwrap(store.clipSource(id: $0.id)) }, store: store, on: clipboard)
+        }
+        for name in ["one", "two"] { // two files with the same name
+            let folder = dir.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let doc = folder.appendingPathComponent("doc.pdf")
+            try Data("%PDF-\(name)".utf8).write(to: doc)
+            copy { $0.writeObjects([doc as NSURL]) }
+            _ = try capture()
+        }
+        copy { $0.setData(self.image(.png), forType: .png) }
+        _ = try capture()
+        for text in ["first", "https://example.com"] {
+            copy { $0.setString(text, forType: .string) }
+            _ = try capture()
+        }
+        let all = try store.recentEntries()
+        let texts = try ["first", "https://example.com"].map { text in try XCTUnwrap(all.first { $0.previewText == text }) }
+        let files = all.filter { $0.kind == .file }, picture = try XCTUnwrap(all.first { $0.kind == .image })
+
+        try put(texts)
+        XCTAssertEqual(MacClipboard.read(clipboard), .text("first\nhttps://example.com"))
+        try put(texts.reversed())
+        XCTAssertEqual(MacClipboard.read(clipboard), .text("https://example.com\nfirst"))
+
+        try put([files[0], picture, files[1]])
+        guard case .files(let urls) = MacClipboard.read(clipboard) else { return XCTFail("no files") }
+        XCTAssertEqual(urls.map(\.lastPathComponent), ["doc.pdf", "Image 2.png", "doc.pdf"])
+        XCTAssertNotEqual(try Data(contentsOf: urls[0]), try Data(contentsOf: urls[2]))
+
+        try put([texts[0], picture, texts[1]])
+        XCTAssertEqual(clipboard.string(forType: .string), "first\nhttps://example.com")
+        let view = NSTextView()
+        view.importsGraphics = true
+        XCTAssertTrue(view.readSelection(from: clipboard))
+        XCTAssertEqual(view.string, "first\n\u{fffc}\nhttps://example.com")
+    }
+
     /// Putting an entry back and capturing it again finds the same entry.
     func testCopyingAnEntryBack() throws {
         let doc = try file("Relatório final.pdf", Data("%PDF-1".utf8))

@@ -275,14 +275,14 @@ final class LiveTests: XCTestCase {
         XCTAssertEqual(try b.ids(), [])
         try await b.cloud.sync()
         // It stays away even when the row changes in the cloud, and stays on A.
-        try a.store.touch(id: gone)
+        try a.store.touch(ids: [gone])
         try a.store.createBoard(name: "B", color: "#EF4444")
         try await a.cloud.sync()
         try await b.cloud.sync()
         XCTAssertEqual(try b.ids(), [])
         XCTAssertEqual(try a.ids().count, 2)
         // One that only expired is back once another device uses it.
-        try a.store.touch(id: old)
+        try a.store.touch(ids: [old])
         try await a.cloud.sync()
         try await b.cloud.sync()
         XCTAssertEqual(try b.ids(), [old])

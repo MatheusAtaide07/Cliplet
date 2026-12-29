@@ -12,7 +12,7 @@ struct EntryView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var text: String?
-    @State private var deleting: EntrySummary?
+    @State private var deleting: [EntrySummary] = []
 
     private var entry: EntrySummary { model.entries.first { $0.id == opened.id } ?? opened }
     private var fileURL: URL? { entry.filePath.flatMap { model.store?.mediaURL($0) } }
@@ -42,7 +42,7 @@ struct EntryView: View {
         ToolbarItemGroup(placement: .bottomBar) {
             Button("Boards…", systemImage: "square.grid.2x2", action: showBoards)
             EntryCloudButton(entry: entry, model: model, connect: connect)
-            EntryDeleteButton(entry: entry, model: model, asking: $deleting)
+            EntryDeleteButton(entries: [entry], model: model, asking: $deleting)
             Spacer()
             Button("Copy") { model.copy(entry) { dismiss() } }.fontWeight(.semibold)
         }

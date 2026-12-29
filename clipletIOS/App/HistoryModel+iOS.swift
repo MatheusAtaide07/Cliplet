@@ -58,10 +58,31 @@ extension HistoryModel {
     }
 }
 
-/// Writes an entry's stored content to the system clipboard: the exact stored bytes, so
+/// Writes entries' stored content to the system clipboard: the exact stored bytes, so
 /// pasting it back into Cliplet matches the existing entry instead of adding a duplicate.
 enum Pasteboard {
-    static func put(_ src: ClipSource, store: Store) throws {
+    static func put(_ text: String) { UIPasteboard.general.string = text }
+
+    /// Several go together, in order: texts as one text, files as one item each.
+    static func put(_ sources: [ClipSource], store: Store) throws {
+        if sources.count == 1 { return try put(sources[0], store: store) }
+        let parts = try ClipPart.parts(of: sources, store: store)
+        if case .text(let text) = parts.first, parts.count == 1 { return put(text) }
+        UIPasteboard.general.setItemProviders(try parts.map(provider), localOnly: false, expirationDate: nil)
+    }
+
+    private static func provider(_ part: ClipPart) throws -> NSItemProvider {
+        switch part {
+        case .text(let text):
+            return NSItemProvider(object: text as NSString)
+        case .file(let url, let name):
+            guard let provider = NSItemProvider(contentsOf: url) else { throw ClipletError.noContent }
+            provider.suggestedName = name
+            return provider
+        }
+    }
+
+    private static func put(_ src: ClipSource, store: Store) throws {
         let pb = UIPasteboard.general
         if let text = src.textContent {
             pb.string = text

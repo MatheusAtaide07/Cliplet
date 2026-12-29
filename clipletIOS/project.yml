@@ -31,6 +31,8 @@ targets:
     platform: iOS
     sources:
       - path: App
+      - path: ../clipletLinux/crates/sync/setup.sql # what the user runs in a new Supabase project
+        buildPhase: resources
     dependencies:
       - package: ClipletKit
       - package: ClipletKit # shared with the Mac app; not in the extension, which stays small

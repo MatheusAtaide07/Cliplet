@@ -84,9 +84,9 @@ final class ClipboardCapture {
 
     // MARK: - Putting on the clipboard
 
-    /// Puts an entry back, without capturing it again.
-    func put(_ source: ClipSource, store: Store) throws {
-        try MacClipboard.put(source, store: store, on: .general)
+    /// Puts entries back, without capturing them again.
+    func put(_ sources: [ClipSource], store: Store) throws {
+        try MacClipboard.put(sources, store: store, on: .general)
         watcher?.skipCurrent()
     }
 

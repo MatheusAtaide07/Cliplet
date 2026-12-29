@@ -14,7 +14,7 @@ final class HistoryModelTests: XCTestCase {
     override func setUp() async throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("cliplet-ui-\(UUIDv7.generate())")
         store = try Store(writer: ClipletDatabase.openInMemory(), dataDir: dir, device: DeviceInfo(name: "t", platform: "macos"))
-        model = HistoryModel { [unowned self] source, _ in clipboard.append(source.textContent) }
+        model = HistoryModel { [unowned self] sources, _ in clipboard += sources.map(\.textContent) }
         for i in 1...7 {
             _ = try store.ingest(XCTUnwrap(store.textItem("note \(i)")), source: .clipboard)
             try await Task.sleep(for: .milliseconds(3)) // each used at its own time
@@ -54,7 +54,7 @@ final class HistoryModelTests: XCTestCase {
         model.delete(entry)
         XCTAssertFalse(model.entries.contains { $0.id == entry.id })
         model.undoDelete()
-        XCTAssertNil(model.deleting)
+        XCTAssertTrue(model.deleting.isEmpty)
         XCTAssertEqual(model.entries[2].id, entry.id)
         XCTAssertEqual(model.entries[2].boardIds.count, 1)
         model.finishDeleting() // nothing is waiting any more
@@ -68,7 +68,7 @@ final class HistoryModelTests: XCTestCase {
         XCTAssertNil(try store.entry(id: first.id))
         XCTAssertNotNil(try store.entry(id: second.id))
         try await Task.sleep(for: .seconds(6))
-        XCTAssertNil(model.deleting)
+        XCTAssertTrue(model.deleting.isEmpty)
         XCTAssertNil(try store.entry(id: second.id))
         XCTAssertEqual(model.entries.count, 5)
     }
@@ -78,7 +78,7 @@ final class HistoryModelTests: XCTestCase {
         model.delete(last)
         _ = try store.ingest(XCTUnwrap(store.textItem("note 1")), source: .clipboard)
         model.reload()
-        XCTAssertNil(model.deleting)
+        XCTAssertTrue(model.deleting.isEmpty)
         XCTAssertEqual(model.entries.first?.id, last.id)
     }
 
@@ -95,6 +95,58 @@ final class HistoryModelTests: XCTestCase {
             try String.fetchOne($0, sql: "SELECT sync_status FROM entries WHERE id = ?", arguments: [entry.id])
         }
         XCTAssertEqual(status, "pending_remote_delete")
+    }
+
+    /// In the order they were selected, also when a search hides some of them.
+    func testCopyingSeveral() throws {
+        let (a, b, c, d) = (model.entries[3], model.entries[1], model.entries[6], model.entries[0])
+        model.startSelecting(a)
+        [b, d, c].forEach(model.toggleSelected)
+        model.toggleSelected(d) // left out again
+        XCTAssertEqual([a, b, c, d].map(model.selectedPosition), [1, 2, 3, nil])
+        model.filters.text = "note 1"
+        model.reload()
+        XCTAssertEqual(model.selection?.map(\.id), [a, b, c].map(\.id))
+        var copied = 0
+        model.copy(try XCTUnwrap(model.selection)) { copied += 1 }
+        XCTAssertEqual(clipboard, ["note 4", "note 6", "note 1"])
+        XCTAssertEqual(copied, 1)
+        XCTAssertNil(model.selection)
+        model.filters = Filters()
+        model.reload()
+        XCTAssertEqual(model.entries.prefix(3).map(\.id), [a, b, c].map(\.id))
+    }
+
+    func testDeletingSeveral() throws {
+        let gone = [model.entries[4], model.entries[0]], again = model.entries[2]
+        let before = model.entries.map(\.id)
+        model.startSelecting()
+        (gone + [again]).forEach(model.toggleSelected)
+        model.delete(try XCTUnwrap(model.selection))
+        XCTAssertNil(model.selection)
+        XCTAssertEqual(model.entries.count, 4)
+        model.undoDelete()
+        XCTAssertEqual(model.entries.map(\.id), before)
+
+        model.delete(gone + [again])
+        try store.touch(ids: [again.id]) // copied again meanwhile: only that one stays
+        model.reload()
+        XCTAssertEqual(model.deleting.count, 2)
+        model.finishDeleting()
+        XCTAssertEqual(model.entries.count, 5)
+        XCTAssertNotNil(try store.entry(id: again.id))
+        for entry in gone { XCTAssertNil(try store.entry(id: entry.id)) }
+    }
+
+    /// Another device or the cleanup may delete an entry while it is selected.
+    func testASelectedEntryThatIsGone() throws {
+        let entries = Array(model.entries.prefix(3))
+        model.startSelecting()
+        entries.forEach(model.toggleSelected)
+        try store.delete(id: entries[1].id)
+        model.copy(entries)
+        XCTAssertTrue(clipboard.isEmpty)
+        XCTAssertEqual(model.selection?.map(\.id), [entries[0].id, entries[2].id])
     }
 
     func testRetention() async throws {

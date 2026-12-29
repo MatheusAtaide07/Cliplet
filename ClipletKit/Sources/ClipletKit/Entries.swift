@@ -268,9 +268,14 @@ extension Store {
         return String(decoding: try file.read(upToCount: maxBytes) ?? Data(), as: UTF8.self)
     }
 
-    /// The entry was copied again: move it to the top.
-    public func touch(id: String) throws {
-        try writer.write { try ClipletDatabase.touch($0, id: id, nowMs: nowMs()) }
+    /// The entries were copied again: move them to the top, the first one first.
+    public func touch(ids: [String]) throws {
+        try writer.write { db in
+            let now = nowMs()
+            for (index, id) in ids.reversed().enumerated() {
+                try ClipletDatabase.touch(db, id: id, nowMs: now + Int64(index))
+            }
+        }
     }
 
     public func search(_ query: SearchQuery, limit: Int = 500) throws -> [EntrySummary] {

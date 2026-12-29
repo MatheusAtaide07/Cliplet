@@ -12,13 +12,17 @@ boards and cloud sync are shared. It is meant to be a direct download, so it isn
   stays in front, ready to paste into. Right-click one to put it in boards, send it to the cloud or delete
   it. The button in its corner opens it in full, to read and select; Esc goes back. Esc or a click
   outside closes the panel. Apps that use ⇧⌘V themselves don't get it while Cliplet is open.
+- **Several at once**: ⌘-click entries, or the check mark next to the settings. They get numbers, and
+  **Copy** (or Return) puts them on the clipboard in that order: texts as one text, a line each, and
+  images and files as files. Both together are rich text, so an app that takes only plain text gets
+  only the texts. **Delete** deletes them all. Searching meanwhile keeps the selection.
 - **Boards**: at the top of the panel, with **+** for a new one. Right-click one to edit or delete it.
 - **Search**: the magnifying glass opens the search and the filters by type, date and device. Closing it clears them.
 - **Menu bar**: right-click the paperclip to pause capturing, open the settings or quit.
 - **Deleting** can be undone for five seconds, with the button or ⌘Z.
 - **Settings**: the gear button. Theme (this Mac only), after how long unused entries are deleted, opening at login, which then starts without the
   panel, and the cloud.
-- **Cloud sync**: **Settings → Cloud**, with your own Supabase project, as on the
+- **Cloud sync**: **Settings → Cloud sync**, with your own Supabase project, as on the
   [iPhone](../clipletIOS/README.md#cloud-sync-supabase). For a new project, **Copy setup SQL** there and
   run it in Supabase's SQL Editor. The key is kept in the Keychain. A copied `sb_secret_…` key is not captured.
 

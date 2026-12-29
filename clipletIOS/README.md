@@ -10,8 +10,12 @@ Entries are squares, two side by side, with their type at the top left. Tap one 
 clipboard. The button in its corner opens it in full, to read, select, share, put in boards, send to the
 cloud or delete; holding it shows a preview and the same actions.
 
+- **Several at once**: **Select**, then tap entries. They get numbers, and **Copy** puts them on the
+  clipboard in that order: texts as one text, a line each, and images and files as an item each.
+  **Delete** deletes them all. Searching meanwhile keeps the selection.
 - **Search and filters**: words in the text, link or file name (accents don't matter, every word
-  must match), plus type, board, date and device. They all combine.
+  must match), plus type, board, date and device. They all combine. The filters stay in view while
+  the list scrolls.
 - **Boards**: named, colored groups. An entry can be in several, and entries in a board are never
   deleted automatically.
 - **Light and dark themes**: follows the device, or pick one in the settings (this device only).
@@ -29,12 +33,12 @@ Each user hosts their own project, and the app connects with its **secret key**.
 is (not end-to-end encrypted), so whoever has the key can read and delete everything in the project.
 On the phone the key is only kept in the Keychain. It is never in the code or the repository.
 
-1. Create a Supabase project, and run
-   [`../clipletLinux/crates/sync/setup.sql`](../clipletLinux/crates/sync/setup.sql) in its **SQL
-   Editor**. Skip this if the Linux app already uses the project.
+1. Create a Supabase project, tap the **Cloud sync** button in Cliplet and then **Copy setup SQL**
+   ([`setup.sql`](../clipletLinux/crates/sync/setup.sql)), and run it in the project's **SQL Editor**.
+   Skip this if another device already uses the project.
 2. In **Project Settings → API Keys**, copy the project URL and a secret key (`sb_secret_...`, or
    the legacy `service_role` key). The publishable key can't reach Cliplet's tables.
-3. In Cliplet, tap the cloud button, paste both and tap **Connect**.
+3. In Cliplet, tap the **Cloud sync** button, paste both and tap **Connect**.
 
 If a device is lost, replace the secret key in Supabase and enter the new one on the others.
 
@@ -148,7 +152,7 @@ The `swift test` ones cover:
 5. Copy something anywhere, open Cliplet, tap **Paste** → a new entry (`source = clipboard`).
 6. Tap an entry and paste it in another app.
 7. Create a board (grid button), hold an entry → **Boards…**, then filter by it.
-8. Connect a Supabase project (cloud button), hold an entry → **Send to database**, and see it arrive on another device
+8. Connect a Supabase project (**Cloud sync** button), hold an entry → **Send to cloud**, and see it arrive on another device
    using the same project.
 
 To inspect the simulator's database:

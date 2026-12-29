@@ -99,6 +99,39 @@ public enum MacClipboard {
 
     // MARK: - Back on the clipboard
 
+    /// Puts entries on the clipboard together, in order. Texts become one text and files stay files.
+    /// Both at once become rich text with the files in it: of a list with both, apps take only one
+    /// kind. Where only plain text fits, that is the texts.
+    public static func put(_ sources: [ClipSource], store: Store, on pasteboard: NSPasteboard) throws {
+        if sources.count == 1 { return try put(sources[0], store: store, on: pasteboard) }
+        let parts = try ClipPart.parts(of: sources, store: store)
+        let texts = parts.compactMap { if case .text(let text) = $0 { text } else { nil } }
+        let files = try named(parts.compactMap { if case .file(let url, let name) = $0 { (url, name) } else { nil } })
+        guard !files.isEmpty, !texts.isEmpty else {
+            pasteboard.clearContents()
+            pasteboard.writeObjects(files.isEmpty ? texts as [NSString] : files as [NSURL])
+            return
+        }
+        let rich = NSMutableAttributedString()
+        var left = files[...]
+        for part in parts {
+            if rich.length > 0 { rich.append(NSAttributedString(string: "\n")) }
+            switch part {
+            case .text(let text): rich.append(NSAttributedString(string: text))
+            case .file:
+                let file = try FileWrapper(url: left.removeFirst())
+                rich.append(NSAttributedString(attachment: NSTextAttachment(fileWrapper: file)))
+            }
+        }
+        guard let rtfd = rich.rtfd(from: NSRange(location: 0, length: rich.length), documentAttributes: [:])
+        else { throw ClipletError.noContent }
+        let item = NSPasteboardItem()
+        item.setData(rtfd, forType: .rtfd)
+        item.setString(texts.joined(separator: "\n"), forType: .string)
+        pasteboard.clearContents()
+        pasteboard.writeObjects([item])
+    }
+
     /// Puts an entry's stored content on the clipboard: the exact bytes, so copying it again
     /// matches the entry instead of adding another.
     public static func put(_ source: ClipSource, store: Store, on pasteboard: NSPasteboard) throws {
@@ -121,23 +154,29 @@ public enum MacClipboard {
             pasteboard.setData(data, forType: .init(type.identifier))
         case .image, .file:
             // As a file with its own name, not the entry's id.
-            let named = try named(url, source.fileName ?? url.lastPathComponent)
+            let files = try named(ClipPart.parts(of: [source], store: store).compactMap {
+                if case .file(let url, let name) = $0 { (url, name) } else { nil }
+            })
             pasteboard.clearContents()
-            pasteboard.writeObjects([named as NSURL])
+            pasteboard.writeObjects(files as [NSURL])
         }
     }
 
-    /// A copy of a stored file under its original name, for other apps to take. It takes no extra
-    /// space (APFS clones it). Only the last one is kept.
-    private static func named(_ url: URL, _ name: String) throws -> URL {
+    /// Copies of stored files under their original names, for other apps to take. They take no extra
+    /// space (APFS clones them). Only the last ones are kept.
+    private static func named(_ files: [(url: URL, name: String)]) throws -> [URL] {
+        guard !files.isEmpty else { return [] }
         let fm = FileManager.default
         let folder = fm.temporaryDirectory.appendingPathComponent("ClipletClipboard", isDirectory: true)
         try? fm.removeItem(at: folder)
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        let safe = (name as NSString).lastPathComponent
-        let copy = folder.appendingPathComponent(["", "/", ".", ".."].contains(safe) ? url.lastPathComponent : safe)
-        try fm.copyItem(at: url, to: copy)
-        return copy
+        return try files.enumerated().map { index, file in
+            // Each in its own folder: two may have the same name.
+            let own = folder.appendingPathComponent(String(index), isDirectory: true)
+            try fm.createDirectory(at: own, withIntermediateDirectories: true)
+            let copy = own.appendingPathComponent(file.name)
+            try fm.copyItem(at: file.url, to: copy)
+            return copy
+        }
     }
 }
 

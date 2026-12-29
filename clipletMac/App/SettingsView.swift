@@ -28,7 +28,7 @@ struct SettingsView: View {
                 }
             }
             .frame(width: 460, height: 460)
-            .tabItem { Label("Cloud", systemImage: "externaldrive") }
+            .tabItem { Label("Cloud sync", systemImage: "externaldrive") }
             .tag(SettingsTab.cloud)
         }
     }

@@ -118,7 +118,7 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
         panel.scrollsSideways = { state.showing == nil }
         let host = NSHostingView(rootView: HistoryView(
             model: model, capture: capture, state: state,
-            pick: { [weak self] entry in self?.model.copy(entry) { self?.close() } },
+            pick: { [weak self] entries in self?.model.copy(entries) { self?.close() } },
             openSettings: { [weak self] tab in self?.close(); self?.openSettings(tab) }))
         host.sizingOptions = []
         panel.contentView = host
@@ -135,6 +135,7 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
         guard let panel = window else { return }
         window = nil
         closedAt = Date()
+        model.stopSelecting()
         if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
         outsideClicks = nil
         panel.delegate = nil
@@ -150,7 +151,8 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
         }
     }
 
-    /// One step back: out of the board editor, out of the entry shown in full, out of the search, and then out of the panel.
+    /// One step back: out of the board editor, out of the entry shown in full, out of the search,
+    /// out of selecting, and then out of the panel.
     private func escape() {
         if state.editing != nil {
             state.editing = nil
@@ -158,6 +160,8 @@ final class HistoryPanel: NSObject, NSWindowDelegate {
             state.showing = nil
         } else if state.isSearching {
             state.isSearching = false
+        } else if model.selection != nil {
+            model.stopSelecting()
         } else {
             close()
         }
