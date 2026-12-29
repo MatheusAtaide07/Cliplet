@@ -151,13 +151,24 @@ struct HistoryView: View {
                 .buttonStyle(BarButtonStyle(isOn: isOn))
                 .accessibilityAddTraits(isOn ? .isSelected : [])
                 .help("\(board.name): \(board.entryCount)")
-                .contextMenu {
-                    Button("Edit…", systemImage: "pencil") { state.editing = BoardDraft(board: board) }
-                    Button("Delete", systemImage: "trash", role: .destructive) { deletingBoard = board }
+                .contextMenu { boardActions(board) }
+                if isOn {
+                    // The same as a right-click, where it can be seen.
+                    Menu("Edit or delete “\(board.name)”", systemImage: "ellipsis") { boardActions(board) }
+                        .menuStyle(.button)
+                        .menuIndicator(.hidden)
+                        .buttonStyle(BarButtonStyle())
+                        .help("Edit or delete “\(board.name)”")
                 }
             }
         }
         .fixedSize()
+    }
+
+    @ViewBuilder
+    private func boardActions(_ board: Board) -> some View {
+        Button("Edit…", systemImage: "pencil") { state.editing = BoardDraft(board: board) }
+        Button("Delete…", systemImage: "trash", role: .destructive) { deletingBoard = board }
     }
 
     // MARK: - Entries

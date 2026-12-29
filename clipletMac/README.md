@@ -16,7 +16,8 @@ boards and cloud sync are shared. It is meant to be a direct download, so it isn
   **Copy** (or Return) puts them on the clipboard in that order: texts as one text, a line each, and
   images and files as files. Both together are rich text, so an app that takes only plain text gets
   only the texts. **Delete** deletes them all. Searching meanwhile keeps the selection.
-- **Boards**: at the top of the panel, with **+** for a new one. Right-click one to edit or delete it.
+- **Boards**: at the top of the panel, with **+** for a new one. The **…** next to the one you are
+  in, or a right-click on any, edits or deletes it.
 - **Search**: the magnifying glass opens the search and the filters by type, date and device. Closing it clears them.
 - **Menu bar**: right-click the paperclip to pause capturing, open the settings or quit.
 - **Deleting** can be undone for five seconds, with the button or ⌘Z.
