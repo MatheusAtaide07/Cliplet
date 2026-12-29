@@ -2,58 +2,209 @@ import ClipletKit
 import ClipletUI
 import SwiftUI
 
-/// The history window: the entries as squares, as many side by side as fit. A click copies one.
+/// The panel at the bottom of the screen: search, the boards and the settings along the top, and
+/// the entries as a row of squares. A click copies one.
 struct HistoryView: View {
     @Bindable var model: HistoryModel
+    @Bindable var capture: ClipboardCapture
+    @Bindable var state: PanelState
+    let pick: (EntrySummary) -> Void
+    let openSettings: (SettingsTab) -> Void
+    @State private var deleting: EntrySummary?
+    @State private var deletingBoard: Board?
+    @FocusState private var searchFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Room for the panel with a notice in it, and its shadow.
+    static let windowHeight: CGFloat = 440
+    static let closingTime = 0.18
+    private static let cardSize: CGFloat = 236
+    private static let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
 
     var body: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 12)], spacing: 12) {
-                ForEach(model.entries) { entry in
-                    Button {
-                        model.copy(entry)
-                    } label: {
-                        EntryCard(entry: entry, imageURL: model.imageURL(for: entry))
-                    }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
-                        Button("Delete", systemImage: "trash", role: .destructive) { model.delete(entry) }
+        VStack(spacing: 0) {
+            header
+            notice
+            content.frame(height: Self.cardSize)
+        }
+        .padding(.bottom, 16)
+        .frame(maxWidth: .infinity)
+        .banner(model.banner)
+        .clipShape(Self.shape)
+        .panelGlass(in: Self.shape)
+        .padding(10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .offset(y: state.isShown || reduceMotion ? 0 : Self.windowHeight)
+        .opacity(state.isShown || !reduceMotion ? 1 : 0)
+        .animation(state.isShown ? .spring(duration: 0.35, bounce: 0.15) : .easeIn(duration: Self.closingTime), value: state.isShown)
+        .onChange(of: model.filters) { model.reload() }
+        .onChange(of: state.isSearching) { _, isSearching in
+            // Closing the search ends it: nothing may stay filtered out of view.
+            if !isSearching { model.filters = Filters(boardId: model.filters.boardId) }
+        }
+        .deleteConfirmation($deleting, model: model)
+        .confirmationDialog("Delete “\(deletingBoard?.name ?? "")”?", isPresented: Binding(
+            get: { deletingBoard != nil }, set: { if !$0 { deletingBoard = nil } }
+        ), presenting: deletingBoard) { board in
+            Button("Delete board", role: .destructive) { model.deleteBoard(board) }
+        } message: { _ in
+            Text("Its entries stay in the history.")
+        }
+    }
+
+    // MARK: - Along the top
+
+    private var header: some View {
+        CenteredBar(spacing: 16) {
+            search
+            HStack(spacing: 6) {
+                ViewThatFits(in: .horizontal) {
+                    boards
+                    ScrollView(.horizontal) { boards }.scrollIndicators(.hidden)
+                }
+                Button("New board", systemImage: "plus") { state.editing = BoardDraft() }
+                    .buttonStyle(BarButtonStyle())
+                    .help("New board")
+            }
+            Button("Settings", systemImage: "gearshape") { openSettings(.general) }
+                .buttonStyle(BarButtonStyle())
+                .help("Settings")
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 56)
+        .animation(.snappy, value: state.isSearching)
+    }
+
+    private var search: some View {
+        HStack(spacing: 6) {
+            Button(state.isSearching ? "Close search" : "Search", systemImage: "magnifyingglass") { state.isSearching.toggle() }
+                .buttonStyle(BarButtonStyle(isOn: state.isSearching))
+                .help(state.isSearching ? "Close search" : "Search")
+            if state.isSearching {
+                HStack(spacing: 0) {
+                    TextField("Search", text: $model.filters.text)
+                        .textFieldStyle(.plain)
+                        .focused($searchFocused)
+                        .onAppear { searchFocused = true }
+                        .padding(.horizontal, 12)
+                        .frame(width: 200, height: 30)
+                        .background(.primary.opacity(0.08), in: Capsule())
+                    FilterBar(model: model, showsBoards: false).fixedSize()
+                }
+                .transition(.opacity)
+            }
+        }
+    }
+
+    private var boards: some View {
+        HStack(spacing: 4) {
+            Button("All") { model.filters.boardId = nil }
+                .buttonStyle(BarButtonStyle(isOn: model.filters.boardId == nil))
+                .accessibilityAddTraits(model.filters.boardId == nil ? .isSelected : [])
+            ForEach(model.boards) { board in
+                let isOn = model.filters.boardId == board.id
+                Button { model.filters.boardId = board.id } label: {
+                    HStack(spacing: 6) {
+                        BoardDot(color: board.color).scaleEffect(0.7)
+                        Text(board.name).lineLimit(1)
                     }
                 }
+                .buttonStyle(BarButtonStyle(isOn: isOn))
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+                .help("\(board.name): \(board.entryCount)")
+                .contextMenu {
+                    Button("Edit…", systemImage: "pencil") { state.editing = BoardDraft(board: board) }
+                    Button("Delete", systemImage: "trash", role: .destructive) { deletingBoard = board }
+                }
             }
-            .padding()
         }
-        .overlay { placeholder }
-        .safeAreaInset(edge: .top, spacing: 0) { notice }
-        .overlay(alignment: .bottom) { banner }
-        .animation(.default, value: model.banner)
-        .searchable(text: $model.searchText, prompt: "Search")
-        .onChange(of: model.searchText) { model.reload() }
+        .fixedSize()
+    }
+
+    // MARK: - Entries
+
+    @ViewBuilder
+    private var content: some View {
+        if let draft = state.editing {
+            BoardEditor(model: model, draft: draft) { state.editing = nil }.id(draft.id)
+        } else {
+            entries.overlay { placeholder }
+        }
+    }
+
+    private var entries: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 12) {
+                    ForEach(model.entries) { card($0).frame(width: Self.cardSize, height: Self.cardSize) }
+                }
+                .padding(.horizontal, 16)
+            }
+            .scrollIndicators(.never)
+            .onChange(of: model.filters) {
+                if let first = model.entries.first { scroll.scrollTo(first.id, anchor: .trailing) }
+            }
+        }
+    }
+
+    private func card(_ entry: EntrySummary) -> some View {
+        Button {
+            pick(entry)
+        } label: {
+            EntryCard(entry: entry, imageURL: model.imageURL(for: entry),
+                      boards: model.boards.filter { entry.boardIds.contains($0.id) })
+        }
+        .buttonStyle(.plain)
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { pick(entry) }
+            Menu("Boards", systemImage: "square.grid.2x2") {
+                ForEach(model.boards) { board in
+                    Toggle(board.name, isOn: Binding(
+                        get: { entry.boardIds.contains(board.id) },
+                        set: { model.setBoard(board, member: $0, entryId: entry.id) }))
+                }
+                if !model.boards.isEmpty { Divider() }
+                Button("New board…") { state.editing = BoardDraft(entryId: entry.id) }
+            }
+            EntryCloudButton(entry: entry, model: model) { openSettings(.cloud) }
+            Divider()
+            EntryDeleteButton(entry: entry, model: model, asking: $deleting)
+        }
     }
 
     @ViewBuilder
     private var placeholder: some View {
-        if let error = model.error {
+        if let error = model.openError {
             ContentUnavailableView("Can't open the history", systemImage: "exclamationmark.triangle",
                                    description: Text(error))
         } else if model.entries.isEmpty {
-            if model.searchText.isEmpty {
+            if model.filters == Filters(boardId: model.filters.boardId), model.filters.boardId != nil {
+                ContentUnavailableView("Nothing in this board yet", systemImage: "square.grid.2x2",
+                                       description: Text("Right-click an entry and choose Boards to put it here."))
+            } else if model.filters.isActive {
+                ContentUnavailableView {
+                    Label("No matching entries", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Try other words or fewer filters.")
+                } actions: {
+                    Button("Clear filters") { model.filters = Filters() }
+                }
+            } else {
                 ContentUnavailableView("No entries yet", systemImage: "doc.on.clipboard",
                                        description: Text("What you copy in any app shows up here."))
-            } else {
-                ContentUnavailableView.search(text: model.searchText)
             }
         }
     }
 
+    // MARK: - Notice
+
     /// Why copies may not be showing up, and how to fix it.
     @ViewBuilder
     private var notice: some View {
-        if model.isPaused {
-            notice("Capturing is paused.", button: "Resume") { model.isPaused = false }
-        } else if model.access != .allowed {
-            notice(model.access == .denied
+        if capture.isPaused {
+            notice("Capturing is paused.", button: "Resume") { capture.isPaused = false }
+        } else if capture.access != .allowed {
+            notice(capture.access == .denied
                    ? "macOS isn't letting Cliplet see what you copy."
                    : "macOS may ask each time you copy. To stop that, allow Cliplet in System Settings.",
                    button: "Open Settings") {
@@ -63,27 +214,81 @@ struct HistoryView: View {
     }
 
     private func notice(_ text: String, button: String, action: @escaping () -> Void) -> some View {
-        HStack {
+        HStack(spacing: 12) {
             Text(text).font(.callout)
-            Spacer()
-            Button(button, action: action)
+            Button(button, action: action).controlSize(.small)
         }
-        .padding(.horizontal)
-        .padding(.vertical, 8)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
+        .padding(.bottom, 12)
+    }
+}
+
+/// Three views in a row, the middle one in the center of the whole width. It makes way when the
+/// sides need the room, and gets narrower only when there is none left.
+private struct CenteredBar: Layout {
+    let spacing: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        return CGSize(width: proposal.width ?? sizes.map(\.width).reduce(spacing * 2, +),
+                      height: sizes.map(\.height).max() ?? 0)
     }
 
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let left = subviews[0].sizeThatFits(.unspecified).width, right = subviews[2].sizeThatFits(.unspecified).width
+        let from = bounds.minX + left + spacing, to = bounds.maxX - right - spacing
+        let middle = subviews[1].sizeThatFits(ProposedViewSize(width: max(0, to - from), height: bounds.height))
+        let x = max(from, min(bounds.midX - middle.width / 2, to - middle.width))
+        subviews[0].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading, proposal: ProposedViewSize(middle))
+        subviews[2].place(at: CGPoint(x: bounds.maxX, y: bounds.midY), anchor: .trailing, proposal: .unspecified)
+    }
+}
+
+/// A button along the top: only its label, until the pointer is over it or it is on. A `Label`
+/// shows as just its icon, in a circle.
+private struct BarButtonStyle: ButtonStyle {
+    var isOn = false
+
+    func makeBody(configuration: Configuration) -> some View { Bar(configuration: configuration, isOn: isOn) }
+
+    private struct Bar: View {
+        let configuration: Configuration
+        let isOn: Bool
+        @State private var isOver = false
+
+        var body: some View {
+            configuration.label
+                .labelStyle(BarLabelStyle())
+                .fontWeight(isOn ? .semibold : .medium)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 32, minHeight: 32)
+                .background(.primary.opacity(configuration.isPressed ? 0.2 : isOn ? 0.14 : isOver ? 0.08 : 0), in: Capsule())
+                .contentShape(Capsule())
+                .onHover { isOver = $0 }
+        }
+    }
+}
+
+private struct BarLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.icon
+            .font(.system(size: 15, weight: .medium))
+            .frame(width: 32, height: 32)
+            .padding(.horizontal, -12) // a circle, without the room text needs at its sides
+    }
+}
+
+private extension View {
+    /// Liquid Glass, or the blurred material before macOS 26.
     @ViewBuilder
-    private var banner: some View {
-        if let message = model.banner {
-            Text(message)
-                .font(.callout.weight(.medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.bottom, 20)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+    func panelGlass(in shape: RoundedRectangle) -> some View {
+        if #available(macOS 26, *) {
+            glassEffect(.regular, in: shape)
+        } else {
+            background(.regularMaterial, in: shape)
+                .overlay { shape.strokeBorder(.separator, lineWidth: 0.5) }
+                .compositingGroup()
+                .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
         }
     }
 }

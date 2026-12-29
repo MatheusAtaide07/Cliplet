@@ -13,6 +13,7 @@ public struct Board: Identifiable, Equatable, Hashable, Sendable {
 public enum BoardError: LocalizedError, Equatable {
     case emptyName
     case nameTooLong
+    case nameTaken(String)
     case badColor
     case notFound
 
@@ -20,6 +21,7 @@ public enum BoardError: LocalizedError, Equatable {
         switch self {
         case .emptyName: "The board needs a name."
         case .nameTooLong: "Board names are limited to \(Boards.maxNameLength) characters."
+        case .nameTaken(let name): "There is already a board named “\(name)”."
         case .badColor: "The board color must look like #RRGGBB."
         case .notFound: "This board no longer exists."
         }
@@ -51,20 +53,24 @@ public enum Boards {
     /// Creates a board at the end of the list and returns its id.
     @discardableResult
     public static func create(_ db: Database, name: String, color: String, nowMs: Int64) throws -> String {
+        let name = try clean(name: name)
+        try checkFree(db, name: name)
         let id = UUIDv7.generate()
         try db.execute(sql: """
             INSERT INTO boards (id, name, color, position, created_at, updated_at)
             VALUES (?, ?, ?, (SELECT coalesce(max(position), 0) + 1 FROM boards), ?, ?)
-            """, arguments: [id, try clean(name: name), try clean(color: color), nowMs, nowMs])
+            """, arguments: [id, name, try clean(color: color), nowMs, nowMs])
         return id
     }
 
     /// Renames and/or recolors a board.
     public static func update(_ db: Database, id: String, name: String, color: String, nowMs: Int64) throws {
+        let name = try clean(name: name)
+        try checkFree(db, name: name, for: id)
         try db.execute(sql: """
             UPDATE boards SET name = ?, color = ?, updated_at = ?
              WHERE id = ? AND sync_status <> 'pending_remote_delete'
-            """, arguments: [try clean(name: name), try clean(color: color), nowMs, id])
+            """, arguments: [name, try clean(color: color), nowMs, id])
         if db.changesCount == 0 { throw BoardError.notFound }
     }
 
@@ -93,6 +99,16 @@ public enum Boards {
         } else {
             try db.execute(sql: "DELETE FROM entry_boards WHERE entry_id = ? AND board_id = ?",
                            arguments: [entryId, boardId])
+        }
+    }
+
+    /// No two boards may have the same name, whatever the case. `id`: the board that gets the name.
+    /// It may keep the one it has: two devices can each create a "Work" before they sync.
+    private static func checkFree(_ db: Database, name: String, for id: String? = nil) throws {
+        let boards = try list(db)
+        if let id, boards.contains(where: { $0.id == id && $0.name == name }) { return }
+        if let other = boards.first(where: { $0.id != id && $0.name.lowercased() == name.lowercased() }) {
+            throw BoardError.nameTaken(other.name)
         }
     }
 

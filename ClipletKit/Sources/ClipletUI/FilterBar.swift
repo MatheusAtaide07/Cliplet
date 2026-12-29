@@ -1,12 +1,18 @@
 import ClipletKit
-import ClipletUI
 import SwiftUI
 
-/// The type, board, date and device filters, under the search field.
-struct FilterBar: View {
+/// The type, board, date and device filters.
+public struct FilterBar: View {
     @Bindable var model: HistoryModel
+    let showsBoards: Bool
 
-    var body: some View {
+    /// `showsBoards`: off where the boards are always in view, as in the Mac's panel.
+    public init(model: HistoryModel, showsBoards: Bool = true) {
+        self.model = model
+        self.showsBoards = showsBoards
+    }
+
+    public var body: some View {
         ScrollView(.horizontal) {
             HStack(spacing: 8) {
                 if model.filters.isActive {
@@ -17,7 +23,7 @@ struct FilterBar: View {
                 chip("Type", value: model.filters.kind?.label, selection: $model.filters.kind) {
                     ForEach(Kind.allCases, id: \.self) { Label($0.label, systemImage: $0.symbol).tag(Kind?.some($0)) }
                 }
-                if !model.boards.isEmpty {
+                if showsBoards, !model.boards.isEmpty {
                     let board = model.filters.boardId.flatMap(model.board)
                     chip("Board", value: board?.name, color: board.flatMap { Color(hex: $0.color) },
                          selection: $model.filters.boardId) {
@@ -27,7 +33,7 @@ struct FilterBar: View {
                 chip("Date", value: model.filters.date?.label, selection: $model.filters.date) {
                     ForEach(DateFilter.allCases) { Text($0.label).tag(DateFilter?.some($0)) }
                 }
-                if model.devices.count > 1 {
+                if !model.devices.isEmpty {
                     chip("Device", value: model.devices.first { $0.id == model.filters.deviceId }?.name,
                          selection: $model.filters.deviceId) {
                         ForEach(model.devices) {
@@ -60,6 +66,10 @@ struct FilterBar: View {
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }
         }
+        #if os(macOS)
+        .menuStyle(.button)
+        .menuIndicator(.hidden)
+        #endif
         .buttonStyle(ChipStyle(active: value != nil))
         .accessibilityLabel(title)
         .accessibilityValue(value ?? "Any")
@@ -69,13 +79,19 @@ struct FilterBar: View {
 private struct ChipStyle: ButtonStyle {
     let active: Bool
 
+    #if os(macOS)
+    private static let height: CGFloat = 24
+    #else
+    private static let height: CGFloat = 34
+    #endif
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.subheadline.weight(active ? .semibold : .regular))
             .foregroundStyle(active ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary))
             .padding(.horizontal, 12)
-            .frame(minHeight: 34)
-            .background(active ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(Color(.secondarySystemFill)), in: Capsule())
+            .frame(minHeight: Self.height)
+            .background(active ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(Color.chipBackground), in: Capsule())
             .contentShape(Capsule())
             .opacity(configuration.isPressed ? 0.6 : 1)
     }

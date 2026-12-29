@@ -6,12 +6,12 @@ import SwiftUI
 /// The connection to the user's Supabase project, for the screens: its state, and when to sync.
 @MainActor
 @Observable
-final class CloudModel {
-    private(set) var status = Cloud.Status()
-    private(set) var isSyncing = false
+public final class CloudModel {
+    public private(set) var status = Cloud.Status()
+    public private(set) var isSyncing = false
     /// What went wrong in the last sync, or nil if it worked.
-    private(set) var problem: String?
-    private(set) var autoUpload = false
+    public private(set) var problem: String?
+    public private(set) var autoUpload = false
 
     /// Pause between syncs while the app is open, like on Linux.
     private static let poll = Duration.seconds(30)
@@ -19,7 +19,7 @@ final class CloudModel {
     @ObservationIgnored private let cloud: Cloud
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let reload: @MainActor () -> Void
-    @ObservationIgnored private var isActive = true
+    @ObservationIgnored public private(set) var isActive = true
     @ObservationIgnored private var soon: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var running: Task<Void, Error>?
@@ -52,8 +52,8 @@ final class CloudModel {
 
     // MARK: - When to sync
 
-    /// The app is in front: sync now, then regularly.
-    func activate() {
+    /// The app is in front (on the Mac: running): sync now, then regularly.
+    public func activate() {
         isActive = true
         guard status.isConnected else { return }
         timer?.cancel()
@@ -66,16 +66,16 @@ final class CloudModel {
     }
 
     /// The app goes to the background. A running sync may finish; no new one starts.
-    func deactivate() {
+    public func deactivate() {
         isActive = false
         soon?.cancel()
         timer?.cancel()
     }
 
-    func waitUntilIdle() async { _ = try? await running?.value }
+    public func waitUntilIdle() async { _ = try? await running?.value }
 
     /// Syncs in a moment: several changes in a row become one sync.
-    func syncSoon() {
+    public func syncSoon() {
         guard status.isConnected, isActive else { return }
         soon?.cancel()
         soon = Task {
@@ -86,7 +86,7 @@ final class CloudModel {
 
     /// Syncs and waits for it. The work isn't tied to the caller, so leaving a screen or a newer
     /// `syncSoon` doesn't cut it short. `retryFailed`: also entries that failed before.
-    func syncNow(retryFailed: Bool = false) async throws {
+    public func syncNow(retryFailed: Bool = false) async throws {
         guard status.isConnected else { throw CloudError.notConnected }
         let task = Task { _ = try await cloud.sync(retryFailed: retryFailed) }
         running = task
@@ -112,14 +112,14 @@ final class CloudModel {
     // MARK: - Settings
 
     /// Checks the project and its key, saves them, and starts syncing.
-    func connect(url: String, key: String) async throws {
+    public func connect(url: String, key: String) async throws {
         try await cloud.connect(CloudConfig(url: url, key: key))
         problem = nil
         await refresh()
         activate()
     }
 
-    func disconnect() async throws {
+    public func disconnect() async throws {
         timer?.cancel()
         soon?.cancel()
         try await cloud.disconnect()
@@ -127,7 +127,7 @@ final class CloudModel {
         await refresh()
     }
 
-    func setAutoUpload(_ on: Bool) {
+    public func setAutoUpload(_ on: Bool) {
         do { try store.setAutoUpload(on) } catch { problem = error.localizedDescription }
         autoUpload = (try? store.autoUpload()) ?? false
     }

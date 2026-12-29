@@ -27,8 +27,7 @@ struct HistoryView: View {
             content
                 .navigationBarTitleDisplayMode(.inline) // no title: keeps its space from being reserved
                 .toolbar { toolbar }
-                .overlay(alignment: .bottom) { banner }
-                .animation(.default, value: model.banner)
+                .banner(model.banner)
         }
         .onChange(of: model.filters) { model.reload() }
         .sheet(item: $sheet) { sheet in
@@ -38,20 +37,13 @@ struct HistoryView: View {
             case .entryBoards(let entry): EntryBoardsView(model: model, entry: entry)
             }
         }
-        .confirmationDialog("Delete this entry?", isPresented: Binding(
-            get: { deleting != nil }, set: { if !$0 { deleting = nil } }
-        ), titleVisibility: .visible, presenting: deleting) { entry in
-            Button("Remove from this device") { model.delete(entry) }
-            Button("Delete everywhere", role: .destructive) { model.delete(entry, everywhere: true) }
-        } message: { _ in
-            Text("It is in the cloud. Deleting it everywhere also removes it from your other devices.")
-        }
+        .deleteConfirmation($deleting, model: model)
     }
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
-            Button("Cloud", systemImage: cloudSymbol) { sheet = .cloud }
+            Button("Cloud", systemImage: model.cloudSymbol) { sheet = .cloud }
                 .disabled(model.cloud == nil)
         }
         ToolbarItem(placement: .topBarLeading) {
@@ -81,12 +73,6 @@ struct HistoryView: View {
 
     private var searchPlacement: SearchFieldPlacement {
         if #available(iOS 26, *) { .automatic } else { .navigationBarDrawer(displayMode: .always) }
-    }
-
-    private var cloudSymbol: String {
-        guard let cloud = model.cloud, cloud.status.isConnected else { return "icloud.slash" }
-        if cloud.problem != nil { return "exclamationmark.icloud" }
-        return cloud.isSyncing ? "arrow.triangle.2.circlepath.icloud" : "icloud"
     }
 
     @ViewBuilder
@@ -120,15 +106,15 @@ struct HistoryView: View {
                     Button {
                         model.copy(entry)
                     } label: {
-                        EntryCard(entry: entry, imageURL: entry.kind == .image ? model.mediaURL(for: entry) : nil,
+                        EntryCard(entry: entry, imageURL: model.imageURL(for: entry),
                                   boards: model.boards.filter { entry.boardIds.contains($0.id) })
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
                         Button("Copy", systemImage: "doc.on.doc") { model.copy(entry) }
                         Button("Boards…", systemImage: "square.grid.2x2") { sheet = .entryBoards(entry) }
-                        cloudButton(entry)
-                        deleteButton(entry)
+                        EntryCloudButton(entry: entry, model: model) { sheet = .cloud }
+                        EntryDeleteButton(entry: entry, model: model, asking: $deleting)
                     }
                 }
             }
@@ -158,51 +144,6 @@ struct HistoryView: View {
             } description: {
                 Text("In any app, tap Share and choose “Copy to clipboard history”. Or copy something and tap the Paste button.")
             }
-        }
-    }
-
-    /// Entries that may have a copy elsewhere ask first.
-    @ViewBuilder
-    private func deleteButton(_ entry: EntrySummary) -> some View {
-        switch entry.syncStatus {
-        case .localOnly, .pendingUpload, .pendingRemoteDelete:
-            Button("Delete", systemImage: "trash", role: .destructive) { model.delete(entry) }
-        case .synced, .remoteOnly, .pendingDownload:
-            Button("Delete", systemImage: "trash", role: .destructive) { deleting = entry }
-        }
-    }
-
-    /// Sending needs a connected project: without one, the option leads to connecting it.
-    @ViewBuilder
-    private func cloudButton(_ entry: EntrySummary) -> some View {
-        let isConnected = model.cloud?.status.isConnected == true
-        switch entry.syncStatus {
-        case .localOnly:
-            Button("Send to database", systemImage: "icloud.and.arrow.up") {
-                if isConnected { model.send(entry) } else { sheet = .cloud }
-            }
-            .disabled(model.cloud == nil)
-        case .pendingUpload:
-            Button("Waiting to be sent", systemImage: "arrow.up.circle") {}.disabled(true)
-        case .synced:
-            Button("In the database", systemImage: "checkmark.icloud") {}.disabled(true)
-        case .remoteOnly where isConnected:
-            Button("Download", systemImage: "icloud.and.arrow.down") { Task { await model.download(entry) } }
-        case .remoteOnly, .pendingDownload, .pendingRemoteDelete:
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder
-    private var banner: some View {
-        if let message = model.banner {
-            Text(message)
-                .font(.subheadline.weight(.medium))
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .padding(.bottom, 24)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
         }
     }
 }

@@ -3,14 +3,22 @@
 A native SwiftUI app on the same [`ClipletKit`](../ClipletKit) as the iPhone app: storage, search,
 boards and cloud sync are shared. It is meant to be a direct download, so it isn't sandboxed.
 
-- **Capture**: what you copy in any app is saved by itself, also with the window closed. Files over
+- **Capture**: what you copy in any app is saved by itself, also with the panel closed. Files over
   200 MB and folders are left out.
 - **Passwords**: what an app marks as private, the way password managers do
   ([nspasteboard.org](https://nspasteboard.org)), is never read. An app that doesn't mark it can't be told apart.
-- **Menu bar**: the paperclip opens the window, pauses capturing and quits.
-- **Window**: the entries as squares, with search. Click one to copy it, right-click to delete it.
-
-Not yet: the quick panel and its shortcut, opening at login, boards, filters and cloud sync.
+- **Panel**: ⇧⌘V in any app, or the paperclip in the menu bar, brings up a Liquid Glass panel from the
+  bottom of the screen (a blurred one before macOS 26). Click an entry to copy it; the app you were in
+  stays in front, ready to paste into. Right-click one to put it in boards, send it to the cloud or delete
+  it. Esc or a click outside closes the panel. Apps that use ⇧⌘V themselves don't get it while Cliplet is open.
+- **Boards**: at the top of the panel, with **+** for a new one. Right-click one to edit or delete it.
+- **Search**: the magnifying glass opens the search and the filters by type, date and device. Closing it clears them.
+- **Menu bar**: right-click the paperclip to pause capturing, open the settings or quit.
+- **Settings**: the gear button. Theme (this Mac only), opening at login, which then starts without the
+  panel, and the cloud.
+- **Cloud sync**: **Settings → Cloud**, with your own Supabase project, as on the
+  [iPhone](../clipletIOS/README.md#cloud-sync-supabase). For a new project, **Copy setup SQL** there and
+  run it in Supabase's SQL Editor. The key is kept in the Keychain. A copied `sb_secret_…` key is not captured.
 
 macOS asks before an app reads what others copied. After the first time it asks, choose to always
 allow Cliplet in **System Settings → Privacy & Security**. It also asks once before reading files
@@ -29,7 +37,8 @@ xcodegen
 open ClipletMac.xcodeproj
 ```
 
-It builds without an Apple Developer team, signed to run on this Mac only. To give it to others it
+It builds without an Apple Developer team, signed to run on this Mac only. macOS then sees every build
+as a new app, and may ask again for the clipboard, for files, and for the key in the Keychain. To give it to others it
 needs a Developer ID signature and Apple's notarization; put the team in `Config/Local.xcconfig`:
 
 ```

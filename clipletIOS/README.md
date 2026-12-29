@@ -71,7 +71,7 @@ Config/                Base.xcconfig (+ your Local.xcconfig with the signing tea
 ../ClipletKit/         Swift package, shared with the Mac app
   Sources/ClipletKit/    shared by the app and the extension (GRDB): Database, Store (capture +
                          dedup), Classify, Capture (share/paste), Search, Boards, ...
-  Sources/ClipletUI/     the entry squares
+  Sources/ClipletUI/     app only: models and views shared with the Mac app
   Sources/ClipletCloud/  app only: Cloud (connecting, when passes run), SyncEngine (one sync
                          pass), SupabaseAPI, CloudConfig (URL and key)
 App/                   SwiftUI app: history list, filters, boards, cloud screens

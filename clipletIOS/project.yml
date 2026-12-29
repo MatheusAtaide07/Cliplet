@@ -33,9 +33,7 @@ targets:
       - path: App
     dependencies:
       - package: ClipletKit
-      - package: ClipletKit # the sync, only in the app: the extension stays small
-        product: ClipletCloud
-      - package: ClipletKit # the views shared with the Mac app
+      - package: ClipletKit # shared with the Mac app; not in the extension, which stays small
         product: ClipletUI
       - target: CopyToHistory # embedded in Cliplet.app/PlugIns
     settings:

@@ -47,6 +47,28 @@ final class BoardsTests: XCTestCase {
         XCTAssertEqual(try store.boards(), [])
     }
 
+    func testNamesAreUnique() throws {
+        let a = try store.createBoard(name: "Reunião", color: "#3B82F6")
+        let b = try store.createBoard(name: "Work", color: "#3B82F6")
+        XCTAssertThrowsError(try store.createBoard(name: " REUNIÃO ", color: "#22C55E")) {
+            XCTAssertEqual($0 as? BoardError, .nameTaken("Reunião"))
+        }
+        XCTAssertThrowsError(try store.updateBoard(id: b, name: "reunião", color: "#22C55E"))
+        XCTAssertEqual(try store.boards().map(\.name), ["Reunião", "Work"])
+        try store.updateBoard(id: a, name: "REUNIÃO", color: "#22C55E") // its own
+
+        // Two with the same name, from another device: each can still be edited
+        try db.write { try $0.execute(sql: "UPDATE boards SET name = 'Same'") }
+        try store.updateBoard(id: a, name: "Same", color: "#EC4899")
+        XCTAssertEqual(try store.boards()[0].color, "#EC4899")
+
+        // A name is free again once its board is deleted, also before the cloud knows
+        try db.write { try $0.execute(sql: "UPDATE boards SET sync_status = 'synced'") }
+        try store.deleteBoard(id: a)
+        try store.deleteBoard(id: b)
+        XCTAssertNoThrow(try store.createBoard(name: "Same", color: "#3B82F6"))
+    }
+
     func testMembershipAndDeletingKeepsEntries() throws {
         let e = try add("hello")
         let b = try store.createBoard(name: "Work", color: "#3B82F6")

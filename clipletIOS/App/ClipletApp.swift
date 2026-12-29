@@ -1,10 +1,11 @@
 import ClipletKit
+import ClipletUI
 import Combine
 import SwiftUI
 
 @main
 struct ClipletApp: App {
-    @State private var model = HistoryModel()
+    @State private var model = HistoryModel(clipboard: Pasteboard.put)
     @AppStorage(Theme.key, store: Theme.defaults) private var theme = Theme.system
     @Environment(\.scenePhase) private var scenePhase
 

@@ -20,6 +20,8 @@ public actor Cloud {
     private let onChange: @Sendable () -> Void
 
     private var engine: (config: CloudConfig, engine: SyncEngine)?
+    /// Read from the Keychain once: a Mac may ask for permission each time.
+    private var key: String?
     private var running: Task<SyncReport, Error>?
     /// Something changed during the running pass: run another. The value is its `retryFailed`.
     private var again: Bool?
@@ -33,7 +35,9 @@ public actor Cloud {
 
     private func config() async throws -> CloudConfig? {
         let url = try await store.writer.read { try ClipletDatabase.settingText($0, CloudConfig.urlSetting) } ?? ""
-        guard !url.isEmpty, let key = try keys.load() else { return nil }
+        guard !url.isEmpty else { return nil }
+        if key == nil { key = try keys.load() }
+        guard let key else { return nil }
         return try CloudConfig(url: url, key: key)
     }
 
@@ -64,6 +68,7 @@ public actor Cloud {
         try await SupabaseAPI(config: config, session: session).checkSetup()
         await stop()
         try keys.save(config.key)
+        key = config.key
         try await store.writer.write { try ClipletDatabase.setSetting($0, CloudConfig.urlSetting, config.url) }
     }
 
@@ -72,6 +77,7 @@ public actor Cloud {
     public func disconnect() async throws {
         await stop()
         try keys.delete()
+        key = nil
         try await store.writer.write { db in
             try ClipletDatabase.setSetting(db, CloudConfig.urlSetting, "")
             try ClipletDatabase.setSetting(db, "auto_upload", "0")

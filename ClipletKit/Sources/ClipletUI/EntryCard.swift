@@ -79,17 +79,17 @@ public struct EntryCard: View {
     private var preview: some View {
         switch entry.kind {
         case .text:
-            Text(title).font(.subheadline)
+            Text(entry.title).font(.subheadline)
         case .link:
-            Text(title).font(.subheadline).foregroundStyle(.tint)
+            Text(entry.title).font(.subheadline).foregroundStyle(.tint)
         case .color:
-            badge(Text(title).lineLimit(1)).font(.subheadline.monospaced())
+            badge(Text(entry.title).lineLimit(1)).font(.subheadline.monospaced())
         case .image where isFilled:
             Color.clear
         case .image, .file, .unknown:
             VStack(spacing: 8) {
                 Image(systemName: entry.kind.symbol).font(.largeTitle).foregroundStyle(.tint)
-                Text(title).font(.footnote).lineLimit(2).multilineTextAlignment(.center)
+                Text(entry.title).font(.footnote).lineLimit(2).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -115,7 +115,7 @@ public struct EntryCard: View {
             ForEach(boards) { board in
                 Circle().fill(Color(hex: board.color) ?? .gray).frame(width: 8, height: 8)
             }
-            Text(time).lineLimit(1)
+            Text(entry.time).lineLimit(1)
             if !isFilled { Spacer(minLength: 0) }
             if entry.syncStatus == .pendingDownload {
                 ProgressView().controlSize(.mini)
@@ -136,18 +136,11 @@ public struct EntryCard: View {
         }
     }
 
-    private var title: String {
-        if let p = entry.previewText, !p.isEmpty { return p }
-        return entry.fileName ?? entry.kind.label
-    }
-
-    private var time: String { entry.lastUsed.formatted(.relative(presentation: .named)) }
-
     /// Everything about the entry, also what doesn't fit in the square.
     private var spokenLabel: String {
-        var parts = [entry.kind.label, title]
+        var parts = [entry.kind.label, entry.title]
         if entry.filePath != nil { parts.append(entry.byteSize.formatted(.byteCount(style: .file))) }
-        parts.append(time)
+        parts.append(entry.time)
         if !entry.fromThisDevice, let device = entry.deviceName { parts.append(device) }
         parts += boards.map { "Board \($0.name)" }
         if let cloud { parts.append(cloud.label) }
@@ -163,6 +156,15 @@ private struct CompactLabelStyle: LabelStyle {
             configuration.title
         }
     }
+}
+
+extension EntrySummary {
+    var title: String {
+        if let p = previewText, !p.isEmpty { return p }
+        return fileName ?? kind.label
+    }
+
+    var time: String { lastUsed.formatted(.relative(presentation: .named)) }
 }
 
 extension Kind {
@@ -232,9 +234,17 @@ enum ThumbnailLoader {
 extension Color {
     static var cardBackground: Color {
         #if os(macOS)
-        Color(nsColor: .quaternarySystemFill)
+        Color(nsColor: .textBackgroundColor).opacity(0.5) // readable over the panel's glass
         #else
         Color(uiColor: .secondarySystemBackground)
+        #endif
+    }
+
+    static var chipBackground: Color {
+        #if os(macOS)
+        Color(nsColor: .secondarySystemFill)
+        #else
+        Color(uiColor: .secondarySystemFill)
         #endif
     }
 
