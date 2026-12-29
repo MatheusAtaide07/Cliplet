@@ -192,7 +192,28 @@ public enum HiddenEntries {
 /// in the cloud. (clipletLinux/crates/core/src/retention.rs keeps those; a phone has less room.)
 public enum Retention {
     public static let defaultDays: Int64 = 30
+    /// What the user can pick, in days, the same as on Linux. 0 = never delete.
+    public static let options = [7, 15, 30, 0]
     static let dayMs: Int64 = 24 * 60 * 60 * 1000
+
+    /// Entries last used before the first argument. The second: whether the ones in a board are kept.
+    private static let expired = """
+        last_used_at < ?
+           AND sync_status IN ('local_only', 'synced', 'remote_only') AND dirty = 0
+           AND (? = 0 OR NOT EXISTS
+                  (SELECT 1 FROM entry_boards eb WHERE eb.entry_id = entries.id))
+        """
+
+    private static func keepsBoards(_ db: Database) throws -> Bool {
+        try ClipletDatabase.settingInt(db, "keep_board_entries", default: 1) != 0
+    }
+
+    /// How many entries `purgeExpired` would delete if the setting were `days`.
+    public static func expiredCount(_ db: Database, days: Int, nowMs: Int64) throws -> Int {
+        guard days > 0 else { return 0 }
+        return try Int.fetchOne(db, sql: "SELECT count(*) FROM entries WHERE \(expired)",
+                                arguments: [nowMs - Int64(days) * dayMs, keepsBoards(db) ? 1 : 0]) ?? 0
+    }
 
     /// Deletes every entry whose `last_used_at` is more than `retention_days` before `now`,
     /// except those with something still to upload or download. Entries in a board are kept
@@ -206,15 +227,10 @@ public enum Retention {
                 let days = try ClipletDatabase.settingInt(db, "retention_days", default: defaultDays)
                 guard days > 0 else { return .commit }
                 let cutoff = nowMs - days * dayMs
-                let keepBoards = try ClipletDatabase.settingInt(db, "keep_board_entries", default: 1) != 0
                 let rows = try Row.fetchAll(db, sql: """
-                    DELETE FROM entries
-                     WHERE last_used_at < ?
-                       AND sync_status IN ('local_only', 'synced', 'remote_only') AND dirty = 0
-                       AND (? = 0 OR NOT EXISTS
-                              (SELECT 1 FROM entry_boards eb WHERE eb.entry_id = entries.id))
+                    DELETE FROM entries WHERE \(expired)
                     RETURNING id, sync_status, last_used_at, file_path
-                    """, arguments: [cutoff, keepBoards ? 1 : 0])
+                    """, arguments: [cutoff, keepsBoards(db) ? 1 : 0])
                 for row in rows where (row["sync_status"] as String) != SyncStatus.localOnly.rawValue {
                     try HiddenEntries.hide(db, id: row["id"], .expired(lastUsedAt: row["last_used_at"]))
                 }
@@ -280,6 +296,19 @@ extension Store {
 
     public func setAutoUpload(_ on: Bool) throws {
         try writer.write { try ClipletDatabase.setSetting($0, "auto_upload", on ? "1" : "0") }
+    }
+
+    /// After how many days without use an entry is deleted (`settings.retention_days`). 0 = never.
+    public func retentionDays() throws -> Int {
+        Int(try writer.read { try ClipletDatabase.settingInt($0, "retention_days", default: Retention.defaultDays) })
+    }
+
+    public func setRetentionDays(_ days: Int) throws {
+        try writer.write { try ClipletDatabase.setSetting($0, "retention_days", String(days)) }
+    }
+
+    public func expiredCount(days: Int) throws -> Int {
+        try writer.read { try Retention.expiredCount($0, days: days, nowMs: nowMs()) }
     }
 
     @discardableResult

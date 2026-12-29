@@ -4,10 +4,12 @@ import SwiftUI
 
 /// One history entry as a rounded square: its preview, with the type at the top left and
 /// boards · time · cloud state along the bottom. Images and colors fill the whole square.
+/// At the accessibility text sizes it is as wide as it can be and as tall as its text needs.
 public struct EntryCard: View {
     let entry: EntrySummary
     let imageURL: URL?
     let boards: [Board]
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// `imageURL`: the file of an image entry, if it is on this device.
     public init(entry: EntrySummary, imageURL: URL?, boards: [Board] = []) {
@@ -19,22 +21,7 @@ public struct EntryCard: View {
     private static let shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
 
     public var body: some View {
-        Color.cardBackground
-            .aspectRatio(1, contentMode: .fit)
-            .overlay { fill }
-            .overlay {
-                VStack(alignment: .leading, spacing: 8) {
-                    badge(Label(entry.kind.label, systemImage: entry.kind.symbol).labelStyle(CompactLabelStyle()))
-                        .font(.caption.weight(.semibold))
-                    preview
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    if let error = entry.syncError {
-                        badge(Text(error).lineLimit(2)).font(.caption2).foregroundStyle(.orange)
-                    }
-                    badge(footer).font(.caption2)
-                }
-                .padding(12)
-            }
+        card
             .clipShape(Self.shape)
             .overlay { Self.shape.strokeBorder(Color.cardBorder, lineWidth: 0.5) }
             .contentShape(Self.shape)
@@ -44,6 +31,41 @@ public struct EntryCard: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(spokenLabel)
             .accessibilityHint(entry.needsDownload ? "Downloads it and copies it to the clipboard" : "Copies it to the clipboard")
+    }
+
+    private var isLargeText: Bool { textSize.isAccessibilitySize }
+
+    @ViewBuilder
+    private var card: some View {
+        if isLargeText {
+            details
+                .frame(maxWidth: .infinity, minHeight: isFilled ? 240 : nil, alignment: .topLeading)
+                .background { fill }
+                .background(Color.cardBackground)
+        } else {
+            Color.cardBackground
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { fill }
+                .overlay { details }
+        }
+    }
+
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            badge(Label(entry.kind.label, systemImage: entry.kind.symbol).labelStyle(CompactLabelStyle()))
+                .font(.caption.weight(.semibold))
+            preview
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let error = entry.syncError {
+                // Only the symbol is orange: orange text is too faint on a light card.
+                badge(Label { Text(error).lineLimit(isLargeText ? nil : 2) } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                }.labelStyle(CompactLabelStyle()), style: .primary)
+                    .font(.caption2)
+            }
+            badge(footer).font(.caption2)
+        }
+        .padding(12)
     }
 
     // MARK: - Preview
@@ -79,9 +101,9 @@ public struct EntryCard: View {
     private var preview: some View {
         switch entry.kind {
         case .text:
-            Text(entry.title).font(.subheadline)
+            Text(entry.title).font(.subheadline).lineLimit(isLargeText ? 8 : nil)
         case .link:
-            Text(entry.title).font(.subheadline).foregroundStyle(.tint)
+            Text(entry.title).font(.subheadline).lineLimit(isLargeText ? 8 : nil).foregroundStyle(.tint)
         case .color:
             badge(Text(entry.title).lineLimit(1)).font(.subheadline.monospaced())
         case .image where isFilled:
@@ -89,7 +111,7 @@ public struct EntryCard: View {
         case .image, .file, .unknown:
             VStack(spacing: 8) {
                 Image(systemName: entry.kind.symbol).font(.largeTitle).foregroundStyle(.tint)
-                Text(entry.title).font(.footnote).lineLimit(2).multilineTextAlignment(.center)
+                Text(entry.title).font(.footnote).lineLimit(isLargeText ? 4 : 2).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -97,14 +119,14 @@ public struct EntryCard: View {
 
     /// Over an image or a color, a label needs its own background to be readable.
     @ViewBuilder
-    private func badge(_ content: some View) -> some View {
+    private func badge(_ content: some View, style: HierarchicalShapeStyle = .secondary) -> some View {
         if isFilled {
             content
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
                 .background(.regularMaterial, in: Capsule())
         } else {
-            content.foregroundStyle(.secondary)
+            content.foregroundStyle(style)
         }
     }
 
@@ -115,7 +137,7 @@ public struct EntryCard: View {
             ForEach(boards) { board in
                 Circle().fill(Color(hex: board.color) ?? .gray).frame(width: 8, height: 8)
             }
-            Text(entry.time).lineLimit(1)
+            Text(entry.time).lineLimit(isLargeText ? 2 : 1)
             if !isFilled { Spacer(minLength: 0) }
             if entry.syncStatus == .pendingDownload {
                 ProgressView().controlSize(.mini)
@@ -130,9 +152,9 @@ public struct EntryCard: View {
         switch entry.syncStatus {
         case .localOnly, .pendingRemoteDelete: nil
         case .pendingUpload: ("arrow.up.circle", "Waiting to be sent")
-        case .synced: ("checkmark.icloud", "In the cloud")
-        case .remoteOnly: ("icloud.and.arrow.down", "Only in the cloud")
-        case .pendingDownload: ("icloud.and.arrow.down", "Downloading")
+        case .synced: ("checkmark.circle", "In the cloud")
+        case .remoteOnly: ("arrow.down.circle", "Only in the cloud")
+        case .pendingDownload: ("arrow.down.circle", "Downloading")
         }
     }
 

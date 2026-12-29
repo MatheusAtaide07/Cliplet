@@ -29,7 +29,7 @@ struct HistoryView: View {
         }
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .banner(model.banner)
+        .banner(model)
         .clipShape(Self.shape)
         .panelGlass(in: Self.shape)
         .padding(10)

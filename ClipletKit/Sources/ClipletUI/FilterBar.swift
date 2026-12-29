@@ -59,6 +59,11 @@ public struct FilterBar: View {
                 Text("Any").tag(Value?.none)
                 options()
             }
+            #if os(macOS)
+            // Otherwise the Mac puts the options in a submenu, under the title again.
+            .pickerStyle(.inline)
+            .labelsHidden()
+            #endif
         } label: {
             HStack(spacing: 5) {
                 if let color { Circle().fill(color).frame(width: 8, height: 8) }

@@ -16,7 +16,7 @@ struct SettingsView: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            GeneralSettings(capture: capture, theme: $theme)
+            GeneralSettings(model: model, capture: capture, theme: $theme)
                 .tabItem { Label("General", systemImage: "gearshape") }
                 .tag(SettingsTab.general)
             Group {
@@ -28,13 +28,14 @@ struct SettingsView: View {
                 }
             }
             .frame(width: 460, height: 460)
-            .tabItem { Label("Cloud", systemImage: "icloud") }
+            .tabItem { Label("Cloud", systemImage: "externaldrive") }
             .tag(SettingsTab.cloud)
         }
     }
 }
 
 private struct GeneralSettings: View {
+    let model: HistoryModel
     @Bindable var capture: ClipboardCapture
     @Binding var theme: Theme
     @State private var opensAtLogin = LoginItem.isOn
@@ -46,6 +47,7 @@ private struct GeneralSettings: View {
             Picker("Theme", selection: $theme) {
                 ForEach(Theme.allCases) { Text($0.label).tag($0) }
             }
+            if model.store != nil { RetentionPicker(model: model) }
             Section {
                 Toggle("Open at login", isOn: Binding(get: { opensAtLogin }, set: setLogin))
                 if needsApproval {

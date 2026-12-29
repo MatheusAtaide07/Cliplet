@@ -13,7 +13,10 @@ clipboard; hold it to put it in boards, send it to the cloud or delete it.
   must match), plus type, board, date and device. They all combine.
 - **Boards**: named, colored groups. An entry can be in several, and entries in a board are never
   deleted automatically.
-- **Light and dark themes**: follows the device, or pick one with the theme button (this device only).
+- **Light and dark themes**: follows the device, or pick one in the settings (this device only).
+- **Deleting** can be undone for five seconds.
+- **Cleanup**: entries not used for 30 days are deleted from this device. The settings change that to 7
+  or 15 days, or never.
 - **Cloud sync** with your other devices through your own Supabase project, the same one the Linux
   app uses. Nothing is sent unless you send it (or turn on *Send new entries automatically*).
 

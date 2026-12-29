@@ -37,11 +37,24 @@ public final class HistoryModel {
     public private(set) var openError: String?
     /// A short message shown at the bottom ("Copied", "Saved to Cliplet"…).
     public private(set) var banner: String?
+    /// The entry just deleted, while that can be undone. Until then it is only hidden, so its boards
+    /// and file are still there, and nothing has gone to the cloud.
+    public private(set) var deleting: Deletion?
+    /// After how many days without use an entry is deleted. 0 = never.
+    public private(set) var retentionDays = Int(Retention.defaultDays)
+
+    public struct Deletion {
+        let id: String
+        let everywhere: Bool
+        /// When it was last used, as stored: `entry` in a view may be older.
+        let lastUsedAt: Int64
+    }
 
     /// Nil until `start`, or when it can't be opened.
     @ObservationIgnored public private(set) var store: Store?
     @ObservationIgnored private let putOnClipboard: (ClipSource, Store) throws -> Void
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    @ObservationIgnored private var deleteTask: Task<Void, Never>?
 
     /// `clipboard` puts an entry's stored content on the system clipboard.
     public init(clipboard: @escaping (ClipSource, Store) throws -> Void) {
@@ -55,6 +68,7 @@ public final class HistoryModel {
             let store = try own ?? Store.openShared(device: .current, observesSuspension: Self.isSuspended)
             self.store = store
             openError = nil
+            retentionDays = try store.retentionDays()
             try store.purgeExpired() // like the Linux app at startup
             let cloud = CloudModel(store: store) { [weak self] in self?.reload() }
             self.cloud = cloud
@@ -80,7 +94,11 @@ public final class HistoryModel {
             // A board or device that is gone would leave an empty list with no visible reason.
             if let id = filters.boardId, !boards.contains(where: { $0.id == id }) { filters.boardId = nil }
             if let id = filters.deviceId, !devices.contains(where: { $0.id == id }) { filters.deviceId = nil }
-            entries = try store.search(filters.query)
+            // Copied or saved again meanwhile: it stays.
+            if let deleting, let now = try store.entry(id: deleting.id), now.lastUsedAt > deleting.lastUsedAt {
+                undoTimerOff()
+            }
+            entries = try store.search(filters.query).filter { $0.id != deleting?.id }
         } catch {
             flash(error.localizedDescription)
         }
@@ -167,9 +185,63 @@ public final class HistoryModel {
         if change({ try $0.queueUpload(id: entry.id) }) { flash("Sending to the cloud") }
     }
 
+    /// Hides an entry, and deletes it when the time to undo that is over.
     public func delete(_ entry: EntrySummary, everywhere: Bool = false) {
-        entries.removeAll { $0.id == entry.id }
-        change { try $0.delete(id: entry.id, everywhere: everywhere) }
+        finishDeleting()
+        guard let now = try? store?.entry(id: entry.id) else { return reload() } // gone already
+        // One that isn't in the cloud may be sent there by a sync meanwhile. That copy goes too.
+        let wasOnlyHere = entry.syncStatus == .localOnly || entry.syncStatus == .pendingUpload
+        deleting = Deletion(id: entry.id, everywhere: everywhere || wasOnlyHere, lastUsedAt: now.lastUsedAt)
+        banner = nil
+        reload()
+        AccessibilityNotification.Announcement("Deleted. Undo is at the bottom of the screen.").post()
+        deleteTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.undoTime)
+            if !Task.isCancelled { self?.finishDeleting() }
+        }
+    }
+
+    public func undoDelete() {
+        undoTimerOff()
+        reload()
+    }
+
+    /// Deletes the entry waiting to be, without more time to undo it. Also for when the app goes away.
+    public func finishDeleting() {
+        guard let deletion = deleting, let store else { return }
+        undoTimerOff()
+        // Nil if it is gone already, for instance deleted by another device.
+        guard let now = try? store.entry(id: deletion.id), now.lastUsedAt <= deletion.lastUsedAt else { return reload() }
+        change { try $0.delete(id: deletion.id, everywhere: deletion.everywhere) }
+    }
+
+    private func undoTimerOff() {
+        deleteTask?.cancel()
+        deleting = nil
+    }
+
+    /// Longer for people who need more time to get to the button.
+    private static var undoTime: Duration {
+        #if os(iOS)
+        let needsTime = UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
+        #else
+        let needsTime = NSWorkspace.shared.isVoiceOverEnabled || NSWorkspace.shared.isSwitchControlEnabled
+        #endif
+        return .seconds(needsTime ? 30 : 5)
+    }
+
+    // MARK: - Automatic cleanup
+
+    /// How many entries keeping them for only `days` would delete right away.
+    public func expiredCount(days: Int) -> Int { (try? store?.expiredCount(days: days)) ?? 0 }
+
+    /// Changes how long unused entries are kept, and deletes the ones past it.
+    public func setRetention(days: Int) {
+        change {
+            try $0.setRetentionDays(days)
+            retentionDays = days
+            try $0.purgeExpired()
+        }
     }
 
     // MARK: - Boards

@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 @testable import ClipletKit
 import ClipletUI
@@ -41,9 +42,76 @@ final class HistoryModelTests: XCTestCase {
         XCTAssertEqual(model.entries.first?.id, last.id)
 
         model.delete(last)
+        model.finishDeleting()
         model.copy(last) { copied += 1 } // gone
         XCTAssertEqual(copied, 1)
         XCTAssertEqual(clipboard.count, 1)
+    }
+
+    func testUndoingADeletion() throws {
+        let entry = model.entries[2]
+        try model.saveBoard(nil, name: "Work", color: "#22C55E", adding: entry.id)
+        model.delete(entry)
+        XCTAssertFalse(model.entries.contains { $0.id == entry.id })
+        model.undoDelete()
+        XCTAssertNil(model.deleting)
+        XCTAssertEqual(model.entries[2].id, entry.id)
+        XCTAssertEqual(model.entries[2].boardIds.count, 1)
+        model.finishDeleting() // nothing is waiting any more
+        XCTAssertNotNil(try store.entry(id: entry.id))
+    }
+
+    func testDeletingForGood() async throws {
+        let first = model.entries[0], second = model.entries[1]
+        model.delete(first)
+        model.delete(second) // only the last one can be undone
+        XCTAssertNil(try store.entry(id: first.id))
+        XCTAssertNotNil(try store.entry(id: second.id))
+        try await Task.sleep(for: .seconds(6))
+        XCTAssertNil(model.deleting)
+        XCTAssertNil(try store.entry(id: second.id))
+        XCTAssertEqual(model.entries.count, 5)
+    }
+
+    func testCopyingADeletedEntryAgainKeepsIt() throws {
+        let last = try XCTUnwrap(model.entries.last)
+        model.delete(last)
+        _ = try store.ingest(XCTUnwrap(store.textItem("note 1")), source: .clipboard)
+        model.reload()
+        XCTAssertNil(model.deleting)
+        XCTAssertEqual(model.entries.first?.id, last.id)
+    }
+
+    /// The last sync before the deletion counts may have uploaded it.
+    func testDeletingWhatWasSentMeanwhile() async throws {
+        model.send(model.entries[0])
+        let entry = model.entries[0]
+        model.delete(entry)
+        try await store.writer.write {
+            try $0.execute(sql: "UPDATE entries SET sync_status = 'synced' WHERE id = ?", arguments: [entry.id])
+        }
+        model.finishDeleting()
+        let status = try await store.writer.read {
+            try String.fetchOne($0, sql: "SELECT sync_status FROM entries WHERE id = ?", arguments: [entry.id])
+        }
+        XCTAssertEqual(status, "pending_remote_delete")
+    }
+
+    func testRetention() async throws {
+        XCTAssertEqual(model.retentionDays, 30)
+        let old = nowMs() - 10 * 24 * 60 * 60 * 1000
+        try await store.writer.write {
+            try $0.execute(sql: "UPDATE entries SET last_used_at = ? WHERE preview_text IN ('note 1', 'note 2')", arguments: [old])
+        }
+        model.reload()
+        XCTAssertEqual(model.expiredCount(days: 15), 0)
+        XCTAssertEqual(model.expiredCount(days: 7), 2)
+        XCTAssertEqual(model.expiredCount(days: 0), 0)
+        model.setRetention(days: 0)
+        XCTAssertEqual(model.entries.count, 7)
+        model.setRetention(days: 7)
+        XCTAssertEqual(model.entries.count, 5)
+        XCTAssertEqual(try store.retentionDays(), 7)
     }
 
     func testBoards() throws {
@@ -65,6 +133,6 @@ final class HistoryModelTests: XCTestCase {
     func testSendingWaitsForTheCloud() throws {
         model.send(model.entries[0])
         XCTAssertEqual(model.entries[0].syncStatus, .pendingUpload)
-        XCTAssertEqual(model.cloudSymbol, "icloud.slash")
+        XCTAssertEqual(model.cloudSymbol, "externaldrive.badge.plus")
     }
 }

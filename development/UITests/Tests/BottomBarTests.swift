@@ -62,14 +62,15 @@ final class BottomBarTests: XCTestCase {
     }
 
     @MainActor private func choose(_ theme: String) {
-        app.buttons["Theme"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
         XCTAssertTrue(app.buttons[theme].firstMatch.waitForExistence(timeout: 8))
         app.buttons[theme].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
     }
 
     @MainActor func testPasteAfterThemeChange() async throws {
         app.launch()
-        XCTAssertTrue(app.buttons["Theme"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 30))
         for theme in ["Dark", "Light"] {
             choose(theme)
             try await Task.sleep(for: .seconds(1.5))

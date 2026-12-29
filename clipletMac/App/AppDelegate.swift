@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model.cloud?.syncSoon()
     }
 
+    func applicationWillTerminate(_ notification: Notification) { model.finishDeleting() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     /// A click on the Dock icon, or opening the app again.

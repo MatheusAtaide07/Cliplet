@@ -26,6 +26,7 @@ extension HistoryModel {
             reload() // pick up what the extension saved meanwhile
             cloud?.activate()
         case .background:
+            finishDeleting()
             suspendWhenIdle()
         default:
             break

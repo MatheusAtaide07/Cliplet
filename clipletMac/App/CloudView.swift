@@ -9,7 +9,7 @@ struct CloudView: View {
 
     var body: some View {
         CloudForm(model: model, cloud: cloud, copySetupSQL: copySetupSQL)
-            .banner(model.banner)
+            .banner(model)
     }
 
     /// The same file as the Linux app's, put in the app when it is built.

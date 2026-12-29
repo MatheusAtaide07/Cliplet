@@ -7,16 +7,18 @@ struct HistoryView: View {
     @Binding var theme: Theme
     @Environment(\.horizontalSizeClass) private var horizontalSize
     @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var sheet: Sheet?
     @State private var deleting: EntrySummary?
 
     private enum Sheet: Identifiable {
-        case boards, cloud, entryBoards(EntrySummary)
+        case boards, cloud, settings, entryBoards(EntrySummary)
 
         var id: String {
             switch self {
             case .boards: "boards"
             case .cloud: "cloud"
+            case .settings: "settings"
             case .entryBoards(let e): e.id
             }
         }
@@ -27,13 +29,14 @@ struct HistoryView: View {
             content
                 .navigationBarTitleDisplayMode(.inline) // no title: keeps its space from being reserved
                 .toolbar { toolbar }
-                .banner(model.banner)
+                .banner(model)
         }
         .onChange(of: model.filters) { model.reload() }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .boards: BoardsView(model: model)
             case .cloud: if let cloud = model.cloud { CloudView(model: model, cloud: cloud) }
+            case .settings: SettingsView(model: model, theme: $theme)
             case .entryBoards(let entry): EntryBoardsView(model: model, entry: entry)
             }
         }
@@ -47,11 +50,7 @@ struct HistoryView: View {
                 .disabled(model.cloud == nil)
         }
         ToolbarItem(placement: .topBarLeading) {
-            Menu("Theme", systemImage: theme.symbol) {
-                Picker("Theme", selection: $theme) {
-                    ForEach(Theme.allCases) { Label($0.label, systemImage: $0.symbol).tag($0) }
-                }
-            }
+            Button("Settings", systemImage: "gearshape") { sheet = .settings }
         }
         // Along the bottom: paste, search, boards. From iOS 26 the system draws them in Liquid Glass,
         // the spacers keep each in its own shape, and the search field moves up with the keyboard.
@@ -90,8 +89,11 @@ struct HistoryView: View {
     }
 
     /// Two squares side by side. More where there is room: on iPad, or an iPhone on its side.
+    /// At the accessibility text sizes, one wide card, or two where there is room.
     private var columns: [GridItem] {
-        if horizontalSize == .compact, verticalSize == .regular {
+        if textSize.isAccessibilitySize {
+            [GridItem(.adaptive(minimum: 280), spacing: 12, alignment: .top)]
+        } else if horizontalSize == .compact, verticalSize == .regular {
             Array(repeating: GridItem(.flexible(), spacing: 12), count: 2)
         } else {
             [GridItem(.adaptive(minimum: 170), spacing: 12)]
@@ -143,6 +145,9 @@ struct HistoryView: View {
                 Label("No entries yet", systemImage: "doc.on.clipboard")
             } description: {
                 Text("In any app, tap Share and choose “Copy to clipboard history”. Or copy something and tap the Paste button.")
+                if model.retentionDays > 0 {
+                    Text("\nEntries you don't use for \(model.retentionDays) days are deleted, unless they are in a board. You can change this in Settings.")
+                }
             }
         }
     }

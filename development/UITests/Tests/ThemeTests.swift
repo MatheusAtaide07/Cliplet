@@ -1,7 +1,7 @@
 import UIKit
 import XCTest
 
-/// The theme menu: dark and light apply at once, everywhere, and are remembered.
+/// The theme in the settings: dark and light apply at once, everywhere, and are remembered.
 final class ThemeTests: XCTestCase {
     private let app = XCUIApplication()
 
@@ -28,10 +28,11 @@ final class ThemeTests: XCTestCase {
     }
 
     @MainActor private func choose(_ theme: String) {
-        app.buttons["Theme"].firstMatch.tap()
+        app.buttons["Settings"].firstMatch.tap()
         let option = app.buttons[theme].firstMatch
         XCTAssertTrue(option.waitForExistence(timeout: 8))
         option.tap()
+        app.buttons["Done"].firstMatch.tap()
     }
 
     /// run.sh runs this on a light and on a dark device. (`XCUIDevice.appearance` can't switch it
@@ -41,7 +42,7 @@ final class ThemeTests: XCTestCase {
         let deviceIsDark = ProcessInfo.processInfo.environment["CLIPLET_DEVICE_DARK"] == "1"
         let device = deviceIsDark ? "on-dark" : "on-light"
         app.launch()
-        XCTAssertTrue(app.buttons["Theme"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 30))
         choose("System")
         try await assertDark(deviceIsDark)
 

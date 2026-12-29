@@ -130,7 +130,9 @@ private struct ConnectedView: View {
                 }
                 if let waiting { LabeledContent("Entries", value: waiting) }
                 if let problem = cloud.problem {
-                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                    Label { Text(problem) } icon: {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    }
                 }
                 Button("Sync now") { Task { try? await cloud.syncNow(retryFailed: true) } }
                     .disabled(cloud.isSyncing)
