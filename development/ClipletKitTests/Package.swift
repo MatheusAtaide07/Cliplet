@@ -17,6 +17,7 @@ let package = Package(
         ]),
         .testTarget(name: "ClipletUITests", dependencies: [
             .product(name: "ClipletKit", package: "ClipletKit"),
+            .product(name: "ClipletCloud", package: "ClipletKit"),
             .product(name: "ClipletUI", package: "ClipletKit"),
             .product(name: "GRDB", package: "GRDB.swift"),
         ]),

@@ -119,6 +119,9 @@ public final class CloudModel {
         activate()
     }
 
+    /// For a QR code. It holds the secret key: only show it to who may have that.
+    func connectionCode() async throws -> String { try await cloud.connectionCode() }
+
     public func disconnect() async throws {
         timer?.cancel()
         soon?.cancel()

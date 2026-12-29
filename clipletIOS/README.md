@@ -40,6 +40,12 @@ On the phone the key is only kept in the Keychain. It is never in the code or th
    the legacy `service_role` key). The publishable key can't reach Cliplet's tables.
 3. In Cliplet, tap the **Cloud sync** button, paste both and tap **Connect**.
 
+If a Mac is already connected, skip all that: open **Settings → Cloud sync → Connect a phone** there,
+and on the phone tap **Cloud sync → Scan code**. The code holds the secret key, so the Mac asks for Touch
+ID or its password first, and hides it after a minute or when you go to another app. A picture of it
+keeps working until you replace the key in Supabase. Its format is in
+[`ConnectionCode.swift`](../ClipletKit/Sources/ClipletCloud/ConnectionCode.swift).
+
 If a device is lost, replace the secret key in Supabase and enter the new one on the others.
 
 ## Same database as the Linux app

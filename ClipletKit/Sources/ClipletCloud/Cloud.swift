@@ -41,6 +41,12 @@ public actor Cloud {
         return try CloudConfig(url: url, key: key)
     }
 
+    /// The text of a QR code that connects another device to the same project. It holds the secret key.
+    public func connectionCode() async throws -> String {
+        guard let config = try await config() else { throw CloudError.notConnected }
+        return try config.connectionCode()
+    }
+
     public func status() async throws -> Status {
         var out = Status()
         guard let config = try await config() else { return out }

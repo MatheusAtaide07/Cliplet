@@ -1,3 +1,4 @@
+import ClipletCloud
 import ClipletKit
 import SwiftUI
 
@@ -45,9 +46,21 @@ private struct ConnectView: View {
     @State private var key = ""
     @State private var error: String?
     @State private var busy = false
+    #if os(iOS)
+    @State private var scanning = false
+    @State private var scanned: CloudConfig?
+    @State private var confirming = false
+    #endif
 
     var body: some View {
         Form {
+            #if os(iOS)
+            Section {
+                Button("Scan code", systemImage: "qrcode.viewfinder") { scanning = true }.disabled(busy)
+            } footer: {
+                Text("If Cliplet on your Mac is connected, open Settings → Cloud sync → Connect a phone there, and scan the code. Or enter the project yourself.")
+            }
+            #endif
             Section {
                 TextField("https://abcd1234.supabase.co", text: $url)
                     #if os(iOS)
@@ -74,7 +87,7 @@ private struct ConnectView: View {
                 }
             }
             Section {
-                Button(action: connect) {
+                Button { connect(url: url, key: key) } label: {
                     HStack {
                         Text("Connect")
                         #if os(iOS)
@@ -94,12 +107,26 @@ private struct ConnectView: View {
         }
         #if os(iOS)
         .textInputAutocapitalization(.never)
+        // On the form: on a section, each of its rows would get them.
+        .sheet(isPresented: $scanning, onDismiss: { confirming = scanned != nil }) {
+            CodeScanner { scanned = $0 }
+        }
+        // Anyone can make a code, and what is sent goes to its project.
+        .alert("Connect to this project?", isPresented: $confirming, presenting: scanned) { config in
+            Button("Cancel", role: .cancel) { scanned = nil }
+            Button("Connect") {
+                scanned = nil
+                connect(url: config.url, key: config.key)
+            }
+        } message: { config in
+            Text("\(URL(string: config.url)?.host() ?? config.url)\n\nEntries you send go there. Only connect to a project of your own.")
+        }
         #endif
         .autocorrectionDisabled()
         .interactiveDismissDisabled(busy)
     }
 
-    private func connect() {
+    private func connect(url: String, key: String) {
         busy = true
         error = nil
         Task {
@@ -161,6 +188,9 @@ private struct ConnectedView: View {
                 Text("When off, only the entries you send go to the cloud: hold one to send it. Entries saved from the share sheet go up the next time you open Cliplet.")
                 #endif
             }
+            #if os(macOS)
+            if let url = cloud.status.projectURL, !CloudConfig.isLocal(url) { ConnectPhoneSection(cloud: cloud) }
+            #endif
             Section("Devices") {
                 ForEach(model.devices) { device in
                     LabeledContent(device.name, value: device.isCurrent ? "This device" : device.platformLabel)

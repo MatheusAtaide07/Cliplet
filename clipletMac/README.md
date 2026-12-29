@@ -26,6 +26,8 @@ boards and cloud sync are shared. It is meant to be a direct download, so it isn
 - **Cloud sync**: **Settings → Cloud sync**, with your own Supabase project, as on the
   [iPhone](../clipletIOS/README.md#cloud-sync-supabase). For a new project, **Copy setup SQL** there and
   run it in Supabase's SQL Editor. The key is kept in the Keychain. A copied `sb_secret_…` key is not captured.
+  **Connect a phone** there shows a code that connects Cliplet on an iPhone to the same project, after
+  asking for Touch ID or the Mac's password. It holds the secret key, so don't share it.
 
 macOS asks before an app reads what others copied. After the first time it asks, choose to always
 allow Cliplet in **System Settings → Privacy & Security**. It also asks once before reading files
