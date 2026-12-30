@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Cliplet
+Comment=Open or close the clipboard history panel
+# Change to the full path of the binary when it isn't on $PATH (e.g. a dev build,
+# target/debug/cliplet).
+Exec=cliplet
+Icon=edit-paste
+Terminal=false
+Categories=Utility;
+StartupNotify=false

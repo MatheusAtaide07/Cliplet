@@ -1,4 +1,4 @@
-// Main window: sidebar (history, boards, settings), search and filters, and the entry list.
+// The side panel: search, boards and filters on top, and the entries as a grid of squares.
 //
 // How this page gets to the database
 // ----------------------------------
@@ -10,15 +10,17 @@
 //                      ->  SQL on ~/.local/share/cliplet/cliplet.db  ->  rows as JS objects
 //
 // The capture daemon and the cloud sync worker write to the same file. React isn't told about
-// new rows, so the list (and the boards and devices) is re-fetched every 2 seconds.
+// new rows, so the list (and the boards and devices) is re-fetched every 2 seconds while the
+// panel is open.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
+import BoardBar from "./components/BoardBar";
 import BoardDialog from "./components/BoardDialog";
-import EntryRow from "./components/EntryRow";
+import EntryCard from "./components/EntryCard";
 import FilterBar from "./components/FilterBar";
+import SelectionBar from "./components/SelectionBar";
 import SettingsDialog from "./components/SettingsDialog";
-import Sidebar from "./components/Sidebar";
 import { dateRange } from "./format";
 import { Icon } from "./icons";
 import "./App.css";
@@ -26,8 +28,8 @@ import "./App.css";
 const REFRESH_MS = 2000;
 const SEARCH_DEBOUNCE_MS = 200;
 const DELETE_ARM_MS = 3000;
-const DOUBLE_CLICK_MS = 400;
-const MAX_ROWS = 200;
+const PICKED = "picked"; // armedDeleteId while deleting the picked entries is armed
+const COLUMNS = 2; // same as .entry-grid in App.css
 
 function useDebounced(value, ms) {
   const [debounced, setDebounced] = useState(value);
@@ -59,13 +61,18 @@ export default function App() {
   const [error, setError] = useState("");
 
   // UI
+  const [open, setOpen] = useState(false); // the panel is on screen
   const [selectedId, setSelectedId] = useState(null);
+  // Selection mode: the entries picked so far, in order; null outside it. They stay picked while
+  // the search or filters change, so entries can be gathered from several searches.
+  const [picked, setPicked] = useState(null);
   const [armedDeleteId, setArmedDeleteId] = useState(null);
   const [boardDialog, setBoardDialog] = useState(null); // { board, entry } while open
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toast, setToast] = useState(null);
 
   const searchRef = useRef(null);
+  const gridRef = useRef(null);
   const requestId = useRef(0);
   const toastTimer = useRef(null);
   const armTimer = useRef(null);
@@ -113,77 +120,116 @@ export default function App() {
     api.getRetentionDays().then(setRetentionDays, fail);
   }, [fail]);
 
-  // Load now, and again every 2 s. Runs again whenever a filter changes.
+  // Load now, and again every 2 s. Runs again whenever a filter changes or the panel opens.
   useEffect(() => {
+    if (!open) return undefined;
     load();
     const timer = setInterval(load, REFRESH_MS);
     return () => clearInterval(timer);
-  }, [load]);
+  }, [load, open]);
 
   // The board being viewed was deleted (here or on another device).
   useEffect(() => {
     if (boardId && loaded && !boards.some((b) => b.id === boardId)) setBoardId(null);
   }, [boards, boardId, loaded]);
 
+  const clearFilters = useCallback(() => {
+    setText("");
+    setKind("");
+    setDateId("");
+    setDeviceId("");
+  }, []);
+
+  const hide = useCallback(() => api.hidePanel().catch(fail), [fail]);
+
+  // Every opening starts fresh: whole history, no filters, at the top. An open dialog stays, so
+  // the user can leave to copy a key or URL from the browser and come back to it.
+  useEffect(() => {
+    let live = true;
+    const onToggle = (visible) => {
+      if (!live) return;
+      setOpen(visible);
+      if (visible) return;
+      clearFilters();
+      setBoardId(null);
+      setSelectedId(null);
+      setPicked(null);
+      setArmedDeleteId(null);
+      setToast(null);
+      gridRef.current?.scrollTo(0, 0);
+    };
+    const stop = api.onPanelToggle(onToggle);
+    api.panelVisible().then((visible) => visible && onToggle(true), fail);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [clearFilters, fail]);
+
   // ---- Entry actions ------------------------------------------------------------------------
 
-  const copy = useCallback(
-    async (entry) => {
+  const copyAll = useCallback(
+    async (list) => {
       // Received from another computer, file not here yet.
-      if (entry.sync_status === "remote_only" || entry.sync_status === "pending_download") {
-        try {
-          await api.queueDownload(entry.id);
-          notify("Downloading from the cloud. Copy it again when it's done.");
-          load();
-        } catch (e) {
-          fail(e);
-        }
-        return;
-      }
+      const missing = list.filter(
+        (e) => e.sync_status === "remote_only" || e.sync_status === "pending_download",
+      );
       try {
-        await api.copyEntry(entry.id);
-        notify("Copied to clipboard");
-        load();
+        if (missing.length) {
+          for (const e of missing) await api.queueDownload(e.id);
+          notify("Downloading from the cloud. Copy again when it's done.");
+          load();
+          return;
+        }
+        await api.copyEntries(list.map((e) => e.id));
+        await api.hidePanel();
       } catch (e) {
         fail(e);
       }
     },
     [load, notify, fail],
   );
+  const copy = useCallback((entry) => copyAll([entry]), [copyAll]);
 
-  // Copying moves the entry to the top, so the second click of a double click would land on
-  // whichever row took its place: ignore it.
-  const lastClickCopy = useRef(-Infinity);
-  const copyOnClick = useCallback(
-    (entry) => {
-      const elapsed = performance.now() - lastClickCopy.current;
-      lastClickCopy.current = performance.now();
-      if (elapsed > DOUBLE_CLICK_MS) copy(entry);
-    },
-    [copy],
-  );
-
-  const remove = useCallback(
-    async (entry) => {
+  // The first press arms the button (`armId`), the second one deletes.
+  const removeAll = useCallback(
+    async (list, armId) => {
       clearTimeout(armTimer.current);
-      // First press arms the button, the second one deletes.
-      if (armedDeleteId !== entry.id) {
-        setArmedDeleteId(entry.id);
+      if (armedDeleteId !== armId) {
+        setArmedDeleteId(armId);
         armTimer.current = setTimeout(() => setArmedDeleteId(null), DELETE_ARM_MS);
         return;
       }
       setArmedDeleteId(null);
       try {
-        await api.deleteEntry(entry.id);
-        setEntries((list) => list.filter((e) => e.id !== entry.id));
-        notify("Entry deleted");
-        load();
+        const ids = list.map((e) => e.id);
+        const deleted = await api.deleteEntries(ids);
+        setEntries((all) => all.filter((e) => !ids.includes(e.id)));
+        setPicked(null);
+        notify(deleted === 1 ? "Entry deleted" : `${deleted} entries deleted`);
       } catch (e) {
         fail(e);
       }
+      load();
     },
     [armedDeleteId, load, notify, fail],
   );
+  const remove = useCallback((entry) => removeAll([entry], entry.id), [removeAll]);
+
+  /** Adds the entry to the picked ones or takes it out, entering selection mode if needed. */
+  const togglePick = useCallback((entry) => {
+    setArmedDeleteId(null);
+    setPicked((list) =>
+      list?.some((e) => e.id === entry.id)
+        ? list.filter((e) => e.id !== entry.id)
+        : [...(list ?? []), entry],
+    );
+  }, []);
+
+  const toggleSelecting = () => {
+    setArmedDeleteId(null);
+    setPicked((list) => (list ? null : []));
+  };
 
   const upload = useCallback(
     async (entry) => {
@@ -244,8 +290,10 @@ export default function App() {
   );
 
   const openLink = useCallback(
-    (entry) => api.openLink((entry.text_content ?? entry.preview_text ?? "").trim()).catch(fail),
-    [fail],
+    // The browser opens behind the panel, so get out of its way.
+    (entry) =>
+      api.openLink((entry.text_content ?? entry.preview_text ?? "").trim()).then(hide).catch(fail),
+    [hide, fail],
   );
 
   const newBoardFor = useCallback((entry) => setBoardDialog({ board: null, entry }), []);
@@ -286,18 +334,29 @@ export default function App() {
     }
   };
 
-  const clearFilters = () => {
-    setText("");
-    setKind("");
-    setDateId("");
-    setDeviceId("");
-  };
-
   // ---- Keyboard ------------------------------------------------------------------------------
-  // Ctrl+F or / focuses the search; Up/Down pick an entry (also while typing in the search);
-  // Enter copies it; Delete deletes it (press twice).
+  // Typing searches. Arrows pick an entry, also from the search (Left/Right only while it is
+  // empty); Enter copies it; Delete deletes it (press twice); Esc closes the panel.
+  // In selection mode Space picks the entry, Enter and Delete act on all the picked ones, and Esc
+  // leaves the mode.
+
+  // The first entry is the default pick until the user chooses another.
+  const activeId = entries.some((e) => e.id === selectedId) ? selectedId : entries[0]?.id;
+
+  const selecting = picked !== null;
+  // As last loaded: a picked entry may have been downloaded since.
+  const picks = (picked ?? []).map((p) => entries.find((e) => e.id === p.id) ?? p);
 
   const dialogOpen = boardDialog !== null || settingsOpen;
+
+  useEffect(() => {
+    if (open && !dialogOpen) searchRef.current?.focus();
+  }, [open, dialogOpen]);
+
+  useEffect(() => {
+    if (selectedId) gridRef.current?.querySelector(".selected")?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
+
   useEffect(() => {
     if (dialogOpen) return undefined;
     const onKey = (e) => {
@@ -310,31 +369,45 @@ export default function App() {
         searchRef.current?.select();
         return;
       }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (selecting) toggleSelecting();
+        else hide();
+        return;
+      }
       if (inField || e.ctrlKey || e.altKey || e.metaKey) return;
       // Enter / Delete on a focused button belong to that button.
       const onButton = Boolean(target.closest?.("button, a"));
-      const index = entries.findIndex((x) => x.id === selectedId);
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const editing = inSearch && text !== "";
+      if (selecting && !onButton && (e.key === "Enter" || (e.key === "Delete" && !editing))) {
         e.preventDefault();
-        if (!entries.length) return;
-        const next =
-          index === -1
-            ? 0
-            : Math.min(entries.length - 1, Math.max(0, index + (e.key === "ArrowDown" ? 1 : -1)));
-        setSelectedId(entries[next].id);
-      } else if (e.key === "Enter" && !onButton && (index !== -1 || (inSearch && entries.length))) {
+        if (!picks.length) return;
+        if (e.key === "Enter") copyAll(picks);
+        else removeAll(picks, PICKED);
+        return;
+      }
+      const index = entries.findIndex((x) => x.id === activeId);
+      if (index === -1) return;
+      const step = { ArrowDown: COLUMNS, ArrowUp: -COLUMNS, ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) {
+        if (editing && Math.abs(step) === 1) return;
         e.preventDefault();
-        copy(entries[index === -1 ? 0 : index]);
-      } else if (e.key === "Delete" && !inSearch && !onButton && index !== -1) {
+        const next = Math.min(entries.length - 1, index + step);
+        if (next >= 0) setSelectedId(entries[next].id);
+      } else if (selecting && e.key === " " && !editing && !onButton) {
+        e.preventDefault();
+        togglePick(entries[index]);
+      } else if (e.key === "Enter" && !onButton) {
+        e.preventDefault();
+        copy(entries[index]);
+      } else if (e.key === "Delete" && !editing && !onButton) {
         e.preventDefault();
         remove(entries[index]);
-      } else if (e.key === "Escape" && !inSearch) {
-        setSelectedId(null);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dialogOpen, entries, selectedId, copy, remove]);
+  });
 
   // ---- Render --------------------------------------------------------------------------------
 
@@ -342,20 +415,9 @@ export default function App() {
   const filtered = Boolean(searchText.trim() || kind || dateId || deviceId);
 
   return (
-    <div className="app">
-      <Sidebar
-        boards={boards}
-        boardId={boardId}
-        onSelectBoard={(id) => {
-          setBoardId(id);
-          setSelectedId(null);
-        }}
-        onNewBoard={() => setBoardDialog({ board: null, entry: null })}
-        onEditBoard={(b) => setBoardDialog({ board: b, entry: null })}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
-
-      <main className="main">
+    // The root covers the screen; a click outside the panel closes it.
+    <div className="panel-root" onMouseDown={(e) => e.target === e.currentTarget && hide()}>
+      <main className={`panel${open ? " open" : ""}${selecting ? " selecting" : ""}`} aria-label="Clipboard history">
         <FilterBar
           ref={searchRef}
           text={text}
@@ -368,30 +430,38 @@ export default function App() {
           onDevice={setDeviceId}
           devices={devices}
           onClear={clearFilters}
+          action={
+            <div className="head-actions">
+              <button
+                className={`icon-btn${selecting ? " on" : ""}`}
+                onClick={toggleSelecting}
+                title="Select several entries (or Ctrl+click them)"
+                aria-label="Select several entries"
+                aria-pressed={selecting}
+              >
+                <Icon name="select" />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => setSettingsOpen(true)}
+                title="Settings"
+                aria-label="Settings"
+              >
+                <Icon name="sliders" />
+              </button>
+            </div>
+          }
         >
-          <header className="main-head">
-            {board && (
-              <div className="title">
-                <span className="dot dot-lg" style={{ background: board.color }} />
-                <h1>{board.name}</h1>
-                <button
-                  className="icon-btn"
-                  onClick={() => setBoardDialog({ board, entry: null })}
-                  title="Edit board"
-                  aria-label="Edit board"
-                >
-                  <Icon name="pencil" size={16} />
-                </button>
-              </div>
-            )}
-            {loaded && (
-              <span className="result-count">
-                {entries.length >= MAX_ROWS
-                  ? `Latest ${MAX_ROWS} entries`
-                  : `${entries.length} ${entries.length === 1 ? "entry" : "entries"}`}
-              </span>
-            )}
-          </header>
+          <BoardBar
+            boards={boards}
+            boardId={boardId}
+            onSelectBoard={(id) => {
+              setBoardId(id);
+              setSelectedId(null);
+            }}
+            onNewBoard={() => setBoardDialog({ board: null, entry: null })}
+            onEditBoard={(b) => setBoardDialog({ board: b, entry: null })}
+          />
         </FilterBar>
 
         {error && (
@@ -407,18 +477,27 @@ export default function App() {
         {loaded && entries.length === 0 ? (
           <EmptyState board={board} filtered={filtered} onClear={clearFilters} />
         ) : (
-          <ul className="entry-list" role="listbox" aria-label="Clipboard entries">
+          <ul
+            className="entry-grid"
+            role="listbox"
+            aria-label="Clipboard entries"
+            aria-multiselectable={selecting}
+            ref={gridRef}
+          >
             {entries.map((e) => (
-              <EntryRow
+              <EntryCard
                 key={e.id}
                 entry={e}
-                selected={e.id === selectedId}
+                selected={e.id === activeId}
+                selecting={selecting}
+                pickNumber={picks.findIndex((p) => p.id === e.id) + 1}
+                onPick={togglePick}
                 armedDelete={e.id === armedDeleteId}
                 boards={boards}
                 dataDir={dataDir}
                 now={now}
                 onSelect={setSelectedId}
-                onCopy={copyOnClick}
+                onCopy={copy}
                 onDelete={remove}
                 onUpload={upload}
                 onDownload={download}
@@ -429,32 +508,43 @@ export default function App() {
             ))}
           </ul>
         )}
+
+        {selecting && (
+          <SelectionBar
+            picks={picks}
+            hiddenCount={picks.filter((p) => !entries.some((e) => e.id === p.id)).length}
+            armedDelete={armedDeleteId === PICKED}
+            onCopy={() => copyAll(picks)}
+            onDelete={() => removeAll(picks, PICKED)}
+            onCancel={toggleSelecting}
+          />
+        )}
+
+        {boardDialog && (
+          <BoardDialog
+            board={boardDialog.board}
+            onSave={saveBoard}
+            onDelete={deleteBoard}
+            onClose={() => setBoardDialog(null)}
+          />
+        )}
+        {settingsOpen && (
+          <SettingsDialog
+            retentionDays={retentionDays}
+            onRetention={changeRetention}
+            dbPath={dbPath}
+            notify={notify}
+            onClose={() => setSettingsOpen(false)}
+          />
+        )}
+
+        {toast && (
+          <div key={toast.key} className={`toast toast-${toast.tone}`} role="status">
+            <Icon name={toast.tone === "error" ? "alert" : "check"} size={16} />
+            {toast.message}
+          </div>
+        )}
       </main>
-
-      {boardDialog && (
-        <BoardDialog
-          board={boardDialog.board}
-          onSave={saveBoard}
-          onDelete={deleteBoard}
-          onClose={() => setBoardDialog(null)}
-        />
-      )}
-      {settingsOpen && (
-        <SettingsDialog
-          retentionDays={retentionDays}
-          onRetention={changeRetention}
-          dbPath={dbPath}
-          notify={notify}
-          onClose={() => setSettingsOpen(false)}
-        />
-      )}
-
-      {toast && (
-        <div key={toast.key} className={`toast toast-${toast.tone}`} role="status">
-          <Icon name={toast.tone === "error" ? "alert" : "check"} size={16} />
-          {toast.message}
-        </div>
-      )}
     </div>
   );
 }

@@ -84,6 +84,12 @@ const PATHS = {
       <path d="M12 17h.01" />
     </>
   ),
+  select: (
+    <>
+      <rect x="3.5" y="3.5" width="17" height="17" rx="4" />
+      <path d="M8 12.3l2.8 2.8L16 9.5" />
+    </>
+  ),
   check: <path d="M5 12.5l4.5 4.5L19 7.5" />,
   x: <path d="M6 6l12 12M18 6L6 18" />,
   clock: (

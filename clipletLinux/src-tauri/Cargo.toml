@@ -24,9 +24,15 @@ cliplet-core = { path = "../crates/core" }
 cliplet-sync = { path = "../crates/sync" }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
+# A second `cliplet` (the global shortcut) toggles the running one's panel over D-Bus.
+tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+# KDE's global shortcut service (src/hotkey.rs).
+zbus = "5"
+# Images embedded in the rich text version of a copy of several entries.
+base64 = "0.22"
 # Puts entries back on the clipboard through the same data-control protocol the daemon reads.
 wl-clipboard-rs = "0.9"
 # Cloud API key, kept in the desktop secret store (KWallet / GNOME Keyring), not in SQLite.
@@ -36,7 +42,7 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
 dbus-secret-service = "4"
 # O_NOFOLLOW and geteuid() for the key file.
 libc = "0.2"
-# The quick panel (`cliplet --quick`) docks to the screen edge as a layer-shell overlay. Needs
+# The side panel docks to the screen edge as a layer-shell overlay. Needs
 # the gtk-layer-shell system library (Fedora: gtk-layer-shell-devel). gtk matches the version
 # Tauri uses.
 gtk = "0.18"

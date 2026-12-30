@@ -20,11 +20,14 @@
 // the JS side); only that folder is allowed, at startup in `run`.
 //
 // Cloud sync runs on its own thread (`cliplet_sync::worker`), with its own connection, while the
-// main window is open. Commands that give it something to do (Send to cloud, deleting a synced
+// app runs, also with the panel hidden (src/panel.rs). Commands that give it something to do (Send to cloud, deleting a synced
 // entry, board changes) nudge it so it doesn't wait for its next 30 s pass.
 
+mod autostart;
+mod clip;
 mod cloud_key;
-mod quick;
+mod hotkey;
+mod panel;
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -41,8 +44,8 @@ use cliplet_sync::{
     worker::{self, Worker},
 };
 use serde::Serialize;
-use tauri::{Manager, State, WebviewWindowBuilder};
-use wl_clipboard_rs::copy::{MimeSource, MimeType, Options, Source};
+use tauri::{Manager, State};
+use wl_clipboard_rs::copy::Options;
 
 /// The SQLite connection, shared by all commands. The Mutex is needed because commands can run
 /// on several threads, and a rusqlite connection can only be used by one at a time.
@@ -58,7 +61,7 @@ fn err<E: ToString>(e: E) -> String {
     e.to_string()
 }
 
-/// The sync worker; `None` in the quick panel, which doesn't sync.
+/// The sync worker; `None` if its thread could not start.
 struct CloudSync(Option<Worker>);
 
 impl CloudSync {
@@ -156,13 +159,21 @@ fn remove_from_board(
     Ok(())
 }
 
-/// `invoke("delete_entry", { id })`: removes the entry and its media file. An entry that is in
-/// the cloud is deleted there too, by the sync worker.
+/// `invoke("delete_entries", { ids })`: removes the entries and their media files. Those that are
+/// in the cloud are deleted there too, by the sync worker. Returns how many were deleted.
 #[tauri::command]
-fn delete_entry(db: State<Db>, sync: State<CloudSync>, id: String) -> Result<bool, String> {
-    let deleted = entries::delete(&*db.lock()?, &paths::data_dir(), &id).map_err(err)?;
+fn delete_entries(db: State<Db>, sync: State<CloudSync>, ids: Vec<String>) -> Result<usize, String> {
+    let mut deleted = 0;
+    let result = (|| {
+        let conn = db.lock()?;
+        for id in &ids {
+            deleted += usize::from(entries::delete(&conn, &paths::data_dir(), id).map_err(err)?);
+        }
+        Ok(())
+    })();
+    // Also after a failure: the ones before it are gone.
     sync.nudge();
-    Ok(deleted)
+    result.map(|()| deleted)
 }
 
 /// `invoke("queue_upload", { id })`: the user chose to send this entry to the cloud. It is
@@ -182,55 +193,25 @@ fn queue_download(db: State<Db>, sync: State<CloudSync>, id: String) -> Result<b
     Ok(queued)
 }
 
-/// The clipboard offer for an entry: the exact stored bytes, so when the daemon sees the copy
-/// its hash matches the existing row and it only touches it instead of saving a duplicate.
-fn clip_mime_source(conn: &db::Connection, id: &str) -> Result<MimeSource, String> {
-    let src = entries::clip_source(conn, id)
-        .map_err(err)?
-        .ok_or("this entry no longer exists")?;
-    let data_dir = paths::data_dir();
-
-    Ok(match (&src.text_content, &src.file_path) {
-        (Some(text), _) => MimeSource {
-            source: Source::Bytes(text.as_bytes().into()),
-            mime_type: MimeType::Text,
-        },
-        (None, Some(rel)) => {
-            let path = entries::media_path(&data_dir, rel).ok_or("invalid media path")?;
-            if src.kind == "file" {
-                // Offered as a file, like a file manager copy, so it can be pasted as one.
-                let url = url::Url::from_file_path(&path).map_err(|_| "invalid media path")?;
-                MimeSource {
-                    source: Source::Bytes(format!("{url}\r\n").into_bytes().into()),
-                    mime_type: MimeType::Specific("text/uri-list".into()),
-                }
-            } else {
-                let bytes = std::fs::read(&path)
-                    .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-                let mime_type = match (src.kind.as_str(), &src.mime_type) {
-                    ("text" | "link" | "color", _) => MimeType::Text,
-                    (_, Some(m)) => MimeType::Specific(m.clone()),
-                    (_, None) => MimeType::Specific("application/octet-stream".into()),
-                };
-                MimeSource { source: Source::Bytes(bytes.into()), mime_type }
-            }
-        }
-        (None, None) => return Err("this entry has no content on this device".into()),
-    })
-}
-
-/// `invoke("copy_entry", { id })`: puts an entry back on the clipboard and moves it to the top.
+/// `invoke("copy_entries", { ids })`: puts entries on the clipboard, joined in that order (see
+/// src/clip.rs), and moves them to the top of the history.
 ///
 /// Uses the data-control protocol (like the daemon), so it works on the same compositors;
 /// wl-clipboard-rs keeps serving the data from a background thread until something else is
 /// copied (or the app exits).
 #[tauri::command]
-fn copy_entry(db: State<Db>, id: String) -> Result<(), String> {
-    let source = clip_mime_source(&*db.lock()?, &id)?;
+fn copy_entries(db: State<Db>, ids: Vec<String>) -> Result<(), String> {
+    let sources = clip::sources(&*db.lock()?, &ids)?;
     Options::new()
-        .copy_multi(vec![source])
+        .copy_multi(sources)
         .map_err(|e| format!("cannot set the clipboard: {e}"))?;
-    db::touch(&*db.lock()?, &id, now_ms()).map_err(err)
+    let conn = db.lock()?;
+    let now = now_ms();
+    for (i, id) in ids.iter().enumerate() {
+        // 1 ms apart, so they stay in this order in the history.
+        db::touch(&conn, id, now - i as i64).map_err(err)?;
+    }
+    Ok(())
 }
 
 /// `invoke("get_retention_days")`: after how many days without use an entry is deleted.
@@ -343,47 +324,51 @@ fn cloud_setup_sql() -> &'static str {
     cliplet_sync::SETUP_SQL
 }
 
+/// `cliplet --hidden`, for starting at login: runs without opening the panel.
+fn starts_hidden(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().skip(1).any(|a| a == "--hidden")
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // Opens the same database the daemon uses, creating it (and its schema) if the daemon
-    // hasn't run yet.
-    let mut conn = db::open(&paths::db_path()).expect("cannot open the cliplet database");
-    // Also clean up here, in case the daemon isn't running.
-    if let Err(e) = retention::purge_expired(&mut conn, &paths::data_dir(), now_ms()) {
-        eprintln!("failed to purge expired entries: {e}");
-    }
-
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        // Makes the connection available to commands as `State<Db>`.
-        .manage(Db(Mutex::new(conn)))
-        .setup(|app| {
-            // `cliplet --quick` (bound to a global shortcut in the desktop settings) opens only
-            // the small "last 5 entries" panel; plain `cliplet` opens the main window.
-            if std::env::args().skip(1).any(|a| a == "--quick") {
-                app.manage(CloudSync(None));
-                quick::open(app.handle())?;
-            } else {
-                // A failure to start it only disables syncing; the history still works.
-                let worker = Worker::spawn(paths::db_path(), paths::data_dir(), Box::new(cloud_key::load))
-                    .inspect_err(|e| eprintln!("cloud sync disabled, cannot start its thread: {e}"))
-                    .ok();
-                app.manage(CloudSync(worker));
-                let config = app
-                    .config()
-                    .app
-                    .windows
-                    .iter()
-                    .find(|w| w.label == "main")
-                    .ok_or("no \"main\" window in tauri.conf.json")?
-                    .clone();
-                WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+        // First, so a second `cliplet` (the global shortcut) toggles the running panel and exits
+        // before it does anything else.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !starts_hidden(args) {
+                panel::report(panel::toggle(app));
             }
+        }))
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            // Opens the same database the daemon uses, creating it (and its schema) if the daemon
+            // hasn't run yet.
+            let mut conn = db::open(&paths::db_path()).expect("cannot open the cliplet database");
+            // Also clean up here, in case the daemon isn't running.
+            if let Err(e) = retention::purge_expired(&mut conn, &paths::data_dir(), now_ms()) {
+                eprintln!("failed to purge expired entries: {e}");
+            }
+            // Makes the connection available to commands as `State<Db>`.
+            app.manage(Db(Mutex::new(conn)));
+
+            // A failure to start it only disables syncing; the history still works.
+            let worker = Worker::spawn(paths::db_path(), paths::data_dir(), Box::new(cloud_key::load))
+                .inspect_err(|e| eprintln!("cloud sync disabled, cannot start its thread: {e}"))
+                .ok();
+            app.manage(CloudSync(worker));
+
             // The asset protocol may only read the media folder. Set here rather than in
             // tauri.conf.json so it follows `$XDG_DATA_HOME`.
             match paths::media_dir() {
                 Ok(dir) => app.asset_protocol_scope().allow_directory(dir, false)?,
                 Err(e) => eprintln!("image previews disabled, no media folder: {e}"),
+            }
+
+            autostart::refresh(app.handle());
+            hotkey::listen(app.handle().clone());
+            panel::create(app.handle())?;
+            if !starts_hidden(std::env::args()) {
+                panel::show(app.handle())?;
             }
             Ok(())
         })
@@ -399,12 +384,17 @@ pub fn run() {
             delete_board,
             add_to_board,
             remove_from_board,
-            delete_entry,
+            delete_entries,
             queue_upload,
             queue_download,
-            copy_entry,
-            quick::quick_pick,
-            quick::quick_close,
+            copy_entries,
+            panel::panel_visible,
+            panel::hide_panel,
+            panel::quit,
+            autostart::get_autostart,
+            autostart::set_autostart,
+            hotkey::get_hotkey,
+            hotkey::set_hotkey,
             get_retention_days,
             set_retention_days,
             cloud_key_status,
@@ -416,6 +406,11 @@ pub fn run() {
             sync_now,
             cloud_setup_sql
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                hotkey::release();
+            }
+        });
 }
