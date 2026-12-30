@@ -17,6 +17,10 @@ export default function BoardDialog({ board, onSave, onDelete, onClose }) {
       setError("Give the board a name.");
       return;
     }
+    if (!/^#[0-9a-f]{6}$/i.test(color)) {
+      setError("Write the color as #RRGGBB, for example #3B82F6.");
+      return;
+    }
     setBusy(true);
     try {
       await onSave(name.trim(), color.toUpperCase());
@@ -39,8 +43,6 @@ export default function BoardDialog({ board, onSave, onDelete, onClose }) {
       setBusy(false);
     }
   };
-
-  const custom = !BOARD_COLORS.includes(color.toUpperCase());
 
   return (
     <Modal
@@ -95,11 +97,20 @@ export default function BoardDialog({ board, onSave, onDelete, onClose }) {
                 onClick={() => setColor(c)}
               />
             ))}
-            <label className={`swatch-custom${custom ? " on" : ""}`} title="Custom color">
-              <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
-              <Icon name="plus" size={14} />
-            </label>
           </div>
+          {/* Typed, as the system color picker would open behind the panel. */}
+          <input
+            className="input"
+            value={color}
+            maxLength={7}
+            onChange={(e) => {
+              setColor(e.target.value);
+              setError("");
+            }}
+            aria-label="Color code"
+            placeholder="#RRGGBB"
+            spellCheck={false}
+          />
         </div>
 
         <div className="field">

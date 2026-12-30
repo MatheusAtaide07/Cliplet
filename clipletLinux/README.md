@@ -3,30 +3,38 @@ GNOME
 
 ## Build requirements
 
-Besides the usual Tauri dependencies, the quick panel needs the gtk-layer-shell library:
+Besides the usual Tauri dependencies, the side panel needs the gtk-layer-shell library:
 
 ```sh
 sudo dnf install gtk-layer-shell-devel      # Fedora
 sudo apt install libgtk-layer-shell-dev     # Debian / Ubuntu
 ```
 
-## Quick panel shortcut (last 5 entries)
+## The side panel and its shortcut
 
-`cliplet --quick` opens a small panel on the right edge of the screen with the 5 most recently
-used entries. Press `1`–`5` (or ↑/↓ and Enter, or click) to put one on the clipboard, then paste
-it with Ctrl+V as usual. `Esc` or a click outside the panel closes it.
+Cliplet is a panel along the right edge of the screen, as tall as the screen. Running `cliplet`
+opens it and stays in the background; running it again opens or closes the same panel.
 
-Wayland doesn't let apps register global shortcuts themselves, so bind it once in KDE:
+On KDE Plasma, set the shortcut in **Settings → General → Global shortcut** (KDE's own clipboard,
+Klipper, already uses `Meta+V`). It works while Cliplet is running, so also turn on **Open at
+startup** there, which writes `~/.config/autostart/cliplet.desktop`. That switch needs the built
+app (`npm run tauri build`): a dev build doesn't work without its dev server.
 
-1. Copy `packaging/cliplet-quick.desktop` to `~/.local/share/applications/`. If `cliplet` isn't
-   on your `$PATH`, edit its `Exec=` line to the binary's full path, e.g.
-   `Exec=/path/to/Cliplet/clipletLinux/src-tauri/target/release/cliplet --quick`.
-2. System Settings → Keyboard → Shortcuts → Add New → Application → "Cliplet Quick Paste".
-3. Set the shortcut to `Meta+Shift+V` (KDE's own clipboard, Klipper, already uses `Meta+V`).
+On other desktops, bind a key to the `cliplet` command in the compositor's settings.
+`packaging/cliplet.desktop` adds Cliplet to the app menu; if `cliplet` isn't on your `$PATH`, edit
+its `Exec=` line to the binary's full path.
 
-After you pick an entry the panel disappears, but its process keeps running in the background
-until you copy something else: on Wayland the app that set the clipboard is the one that serves
-it when you paste.
+Type to search, use the arrows and Enter (or click) to copy an entry; the panel closes and you
+paste with Ctrl+V as usual. `Delete` pressed twice deletes the selected entry.
+
+To copy or delete several entries at once, use the select button next to the search box, or
+Ctrl+click entries. Copied texts are joined one per line, in the order you picked them; images
+and files are copied as files. If you pick both, rich text apps (documents, emails) can paste
+the texts and images together; others take only the texts or only the files.
+
+`Esc`, the shortcut
+or a click outside closes the panel. **Settings → Quit Cliplet** stops it; what you last copied
+from the panel then leaves the clipboard, as on Wayland the app that set it serves it.
 
 ## Cloud sync (Supabase)
 
@@ -45,8 +53,8 @@ key and HTTPS.
    or the legacy `service_role` key) into Settings. The key is kept in your system keyring. The
    publishable (anon) key can't reach Cliplet's tables: Row Level Security is on with no policies.
 
-The status in Settings says whether the last pass worked. Sync runs while the main window is
-open: right away when you send something, then every 30 seconds. What it does:
+The status in Settings says whether the last pass worked. Sync runs while Cliplet is
+running, also with the panel closed: right away when you send something, then every 30 seconds. What it does:
 
 - Entries sent from any computer appear on the others, with their boards and last use. Files up
   to 25 MB download by themselves; larger ones show **Cloud only** with a download button.

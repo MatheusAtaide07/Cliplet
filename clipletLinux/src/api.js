@@ -6,6 +6,7 @@
 // entry_id); the fields inside `query` are passed through as-is, so they stay snake_case.
 
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 export const api = {
@@ -23,16 +24,35 @@ export const api = {
   addToBoard: (entryId, boardId) => invoke("add_to_board", { entryId, boardId }),
   removeFromBoard: (entryId, boardId) => invoke("remove_from_board", { entryId, boardId }),
 
-  copyEntry: (id) => invoke("copy_entry", { id }),
-  deleteEntry: (id) => invoke("delete_entry", { id }),
+  // Several texts are joined one per line, in this order; images and files become a file list.
+  // Texts with images also get a rich text version with both.
+  copyEntries: (ids) => invoke("copy_entries", { ids }),
+  deleteEntries: (ids) => invoke("delete_entries", { ids }),
   queueUpload: (id) => invoke("queue_upload", { id }),
   // Downloads the file of an entry that is only in the cloud.
   queueDownload: (id) => invoke("queue_download", { id }),
 
-  // Quick panel (`cliplet --quick`) only. quickPick hides the panel; the process exits once
-  // something else is copied. quickClose exits right away.
-  quickPick: (id) => invoke("quick_pick", { id }),
-  quickClose: () => invoke("quick_close"),
+  // The side panel (src-tauri/src/panel.rs). Hiding it keeps Cliplet running; quit stops it.
+  panelVisible: () => invoke("panel_visible"),
+  hidePanel: () => invoke("hide_panel"),
+  quit: () => invoke("quit"),
+
+  /** { available, enabled }: opening at login. Not available in a dev build. */
+  getAutostart: () => invoke("get_autostart"),
+  setAutostart: (enabled) => invoke("set_autostart", { enabled }),
+  /** { supported, key }: the global shortcut, as a Qt key code (hotkey.js) or null. */
+  getHotkey: () => invoke("get_hotkey"),
+  // Rejects with the reason if another app uses it. null removes it.
+  setHotkey: (key) => invoke("set_hotkey", { key }),
+
+  /** Calls `onChange(true | false)` when the panel is shown or hidden. Returns a function that stops it. */
+  onPanelToggle: (onChange) => {
+    const stops = [
+      listen("panel-shown", () => onChange(true)),
+      listen("panel-hidden", () => onChange(false)),
+    ];
+    return () => stops.forEach((stop) => stop.then((f) => f()));
+  },
 
   getRetentionDays: () => invoke("get_retention_days"),
   setRetentionDays: (days) => invoke("set_retention_days", { days }),

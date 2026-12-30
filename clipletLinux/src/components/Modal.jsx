@@ -25,7 +25,8 @@ export default function Modal({ title, onClose, children, footer, width = 440, f
 
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape") {
+      // While a shortcut is being recorded, Escape only cancels that.
+      if (e.key === "Escape" && !e.target.closest?.("[data-recording]")) {
         e.stopPropagation();
         onCloseRef.current();
       }

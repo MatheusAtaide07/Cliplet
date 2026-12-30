@@ -58,6 +58,18 @@ fn clean_name(name: &str) -> Result<String, Error> {
     Ok(name.to_string())
 }
 
+/// Errors if a board other than `own_id` already has this name, ignoring case.
+fn check_name_free(conn: &Connection, name: &str, own_id: Option<&str>) -> Result<(), Error> {
+    let wanted = name.to_lowercase();
+    let taken = list(conn)?
+        .into_iter()
+        .find(|b| Some(b.id.as_str()) != own_id && b.name.to_lowercase() == wanted);
+    match taken {
+        Some(b) => Err(format!("There is already a board named \"{}\".", b.name).into()),
+        None => Ok(()),
+    }
+}
+
 /// Accepts `#RRGGBB` (any case) and returns it uppercased.
 fn clean_color(color: &str) -> Result<String, Error> {
     let c = color.trim();
@@ -68,10 +80,11 @@ fn clean_color(color: &str) -> Result<String, Error> {
     Ok(c.to_ascii_uppercase())
 }
 
-/// Creates a board at the end of the list.
+/// Creates a board at the end of the list. Its name must not be in use.
 pub fn create(conn: &Connection, name: &str, color: &str, now_ms: i64) -> Result<Board, Error> {
     let name = clean_name(name)?;
     let color = clean_color(color)?;
+    check_name_free(conn, &name, None)?;
     let id = uuid::Uuid::now_v7().to_string();
     conn.execute(
         "INSERT INTO boards (id, name, color, position, created_at, updated_at)
@@ -81,10 +94,14 @@ pub fn create(conn: &Connection, name: &str, color: &str, now_ms: i64) -> Result
     get(conn, &id)
 }
 
-/// Renames and/or recolors a board.
+/// Renames and/or recolors a board. A new name must not be in use; an unchanged one is always
+/// accepted, so boards that got the same name through sync can still be recolored.
 pub fn update(conn: &Connection, id: &str, name: &str, color: &str, now_ms: i64) -> Result<Board, Error> {
     let name = clean_name(name)?;
     let color = clean_color(color)?;
+    if get(conn, id)?.name != name {
+        check_name_free(conn, &name, Some(id))?;
+    }
     let n = conn.execute(
         "UPDATE boards SET name = ?2, color = ?3, updated_at = ?4 WHERE id = ?1",
         params![id, name, color, now_ms],
@@ -180,6 +197,30 @@ mod tests {
         }
         assert!(update(&conn, "missing", "ok", "#FFFFFF", 0).is_err());
         assert!(list(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn names_are_unique() {
+        let conn = db::open_in_memory().unwrap();
+        let a = create(&conn, "Ação", "#3B82F6", 0).unwrap();
+        let b = create(&conn, "Design", "#3B82F6", 0).unwrap();
+        assert!(create(&conn, " AÇÃO ", "#FFFFFF", 0).is_err());
+        assert!(update(&conn, &b.id, "ação", "#FFFFFF", 0).is_err());
+        assert_eq!(list(&conn).unwrap(), vec![a.clone(), b.clone()]);
+
+        // A board can keep its own name, or change its case.
+        update(&conn, &a.id, "Ação", "#FFFFFF", 0).unwrap();
+        update(&conn, &a.id, "AÇÃO", "#FFFFFF", 0).unwrap();
+
+        // Duplicates that came from another device can still be recolored.
+        conn.execute("UPDATE boards SET name = 'Design'", []).unwrap();
+        update(&conn, &b.id, "Design", "#000000", 0).unwrap();
+
+        // A deleted board frees its name, even while the cloud delete is pending.
+        conn.execute("UPDATE boards SET sync_status = 'synced'", []).unwrap();
+        delete(&conn, &a.id).unwrap();
+        delete(&conn, &b.id).unwrap();
+        create(&conn, "Design", "#FFFFFF", 0).unwrap();
     }
 
     #[test]
