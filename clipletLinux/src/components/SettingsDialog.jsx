@@ -5,6 +5,7 @@ import { Icon } from "../icons";
 import { getThemePref, setThemePref, THEMES } from "../theme";
 import CloudKeyField from "./CloudKeyField";
 import { CloudUrlField, SetupSql, SyncStatus } from "./CloudSync";
+import CollapsibleSetting from "./CollapsibleSetting";
 import ConnectPhone from "./ConnectPhone";
 import HotkeySetting from "./HotkeySetting";
 import Modal from "./Modal";
@@ -17,8 +18,8 @@ const TABS = [
 
 /**
  * General: appearance, opening at startup and the global shortcut. Data & cloud: retention
- * (linuxre.md, feature 7), the cloud sync (Supabase project URL, API key, status) and the local
- * database.
+ * (linuxre.md, feature 7), the local database and the cloud sync (Supabase project URL, API key,
+ * status).
  */
 export default function SettingsDialog({ retentionDays, onRetention, dbPath, notify, onClose }) {
   const [tab, setTab] = useState("general");
@@ -119,7 +120,17 @@ export default function SettingsDialog({ retentionDays, onRetention, dbPath, not
           </section>
 
           <section className="setting">
-            <h3>Cloud sync</h3>
+            <h3>Local database</h3>
+            <p className="hint">
+              Your history lives on this computer, in a database Cliplet created the first time it ran.
+            </p>
+            <div className="path">
+              <Icon name="database" size={15} />
+              <code>{dbPath}</code>
+            </div>
+          </section>
+
+          <CollapsibleSetting id="cloud" title="Cloud sync">
             <p className="hint">
               Entries you send to the cloud sync with your other computers through your own Supabase
               project, with their boards. Nothing is uploaded unless you choose Send to cloud on an
@@ -134,18 +145,7 @@ export default function SettingsDialog({ retentionDays, onRetention, dbPath, not
             </p>
             <CloudKeyField notify={notify} />
             {connected && <ConnectPhone />}
-          </section>
-
-          <section className="setting">
-            <h3>Local database</h3>
-            <p className="hint">
-              Your history lives on this computer, in a database Cliplet created the first time it ran.
-            </p>
-            <div className="path">
-              <Icon name="database" size={15} />
-              <code>{dbPath}</code>
-            </div>
-          </section>
+          </CollapsibleSetting>
         </div>
       )}
     </Modal>

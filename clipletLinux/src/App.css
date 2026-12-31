@@ -1183,6 +1183,37 @@ code {
   font-size: 14px;
 }
 
+.setting-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 4px 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  font-weight: inherit;
+  text-align: left;
+}
+.setting-toggle:hover {
+  color: var(--blue-ink);
+}
+.setting-toggle .icon {
+  color: var(--muted);
+  transition: transform 0.12s;
+}
+.setting-toggle[aria-expanded="true"] .icon {
+  transform: rotate(180deg);
+}
+.setting-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.setting-body[hidden] {
+  display: none;
+}
+
 .segmented {
   display: flex;
   padding: 3px;
