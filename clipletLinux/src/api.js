@@ -73,6 +73,11 @@ export const api = {
   syncStatus: () => invoke("sync_status"),
   // Runs a pass now and retries entries whose upload or download failed.
   syncNow: () => invoke("sync_now"),
+  /**
+   * Asks for the user's password (the panel hides meanwhile), then resolves with the QR code that
+   * connects a phone, { size, path } as SVG, or null if the user cancelled. It holds the secret key.
+   */
+  connectPhone: () => invoke("connect_phone"),
   cloudSetupSql: () => invoke("cloud_setup_sql"),
 
   openLink: (url) => openUrl(url),

@@ -170,8 +170,9 @@ const STATE_LABEL = {
   error: "Sync stopped",
 };
 
-/** Where the sync is: refreshed every 2 s while Settings is open, with a Sync now button. */
-export function SyncStatus() {
+/** Where the sync is: refreshed every 2 s while Settings is open, with a Sync now button.
+ * `onConnected` is told whether a project and key are saved. */
+export function SyncStatus({ onConnected }) {
   const [status, setStatus] = useState(null);
   const [now, setNow] = useState(Date.now());
   const [asked, setAsked] = useState(false);
@@ -181,10 +182,11 @@ export function SyncStatus() {
       (s) => {
         setStatus(s);
         setNow(Date.now());
+        onConnected(s.state !== "not_configured");
       },
       (e) => setStatus({ state: "error", message: message(e) }),
     );
-  }, []);
+  }, [onConnected]);
 
   useEffect(() => {
     load();

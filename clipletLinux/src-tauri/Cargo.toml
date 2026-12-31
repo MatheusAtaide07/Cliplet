@@ -29,9 +29,11 @@ tauri-plugin-single-instance = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
-# KDE's global shortcut service (src/hotkey.rs).
+# KDE's global shortcut service (src/hotkey.rs) and polkit (src/phone.rs).
 zbus = "5"
-# Images embedded in the rich text version of a copy of several entries.
+# The code that connects a phone, drawn as a QR code.
+qrcodegen = "1.8"
+# Images embedded in the rich text version of a copy of several entries; the phone's code.
 base64 = "0.22"
 # Puts entries back on the clipboard through the same data-control protocol the daemon reads.
 wl-clipboard-rs = "0.9"
@@ -50,6 +52,8 @@ gtk = "0.18"
 gtk-layer-shell = { version = "0.8", features = ["v0_6"] }
 
 [dev-dependencies]
+# Reads the QR code back.
+rqrr = { version = "0.11", default-features = false }
 # Builds the D-Bus errors the fallback rules are tested against.
 dbus = "0.9"
 tempfile = "3"

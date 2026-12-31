@@ -53,6 +53,13 @@ key and HTTPS.
    or the legacy `service_role` key) into Settings. The key is kept in your system keyring. The
    publishable (anon) key can't reach Cliplet's tables: Row Level Security is on with no policies.
 
+To connect an iPhone, use **Settings → Data & cloud → Connect a phone** and scan the code from
+Cloud sync in Cliplet for iPhone. The code holds the secret key, so it asks for your password first
+and goes away after a minute. The deb and rpm packages install `packaging/app.cliplet.policy`, which
+makes the password dialog say what it is for. Without it (running from source), the dialog says
+"run a program as another user" and needs an administrator; nothing is run as root. To install it:
+`sudo install -m644 packaging/app.cliplet.policy /usr/share/polkit-1/actions/`.
+
 The status in Settings says whether the last pass worked. Sync runs while Cliplet is
 running, also with the panel closed: right away when you send something, then every 30 seconds. What it does:
 

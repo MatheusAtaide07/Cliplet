@@ -28,6 +28,18 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/polkit-1/actions/app.cliplet.policy": "../packaging/app.cliplet.policy"
+        }
+      },
+      "rpm": {
+        "files": {
+          "/usr/share/polkit-1/actions/app.cliplet.policy": "../packaging/app.cliplet.policy"
+        }
+      }
+    }
   }
 }

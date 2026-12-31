@@ -5,6 +5,7 @@ import { Icon } from "../icons";
 import { getThemePref, setThemePref, THEMES } from "../theme";
 import CloudKeyField from "./CloudKeyField";
 import { CloudUrlField, SetupSql, SyncStatus } from "./CloudSync";
+import ConnectPhone from "./ConnectPhone";
 import HotkeySetting from "./HotkeySetting";
 import Modal from "./Modal";
 import StartupSetting from "./StartupSetting";
@@ -29,6 +30,7 @@ export default function SettingsDialog({ retentionDays, onRetention, dbPath, not
     if (id === "data") setDataOpened(true);
   };
 
+  const [connected, setConnected] = useState(false); // to a Supabase project
   const [theme, setTheme] = useState(getThemePref);
   const chooseTheme = (id) => {
     setThemePref(id);
@@ -123,7 +125,7 @@ export default function SettingsDialog({ retentionDays, onRetention, dbPath, not
               project, with their boards. Nothing is uploaded unless you choose Send to cloud on an
               entry. Content is stored as is in your project, protected by its secret key and HTTPS.
             </p>
-            <SyncStatus />
+            <SyncStatus onConnected={setConnected} />
             <SetupSql />
             <CloudUrlField notify={notify} />
             <p className="hint">
@@ -131,6 +133,7 @@ export default function SettingsDialog({ retentionDays, onRetention, dbPath, not
               Cliplet database. Without a keyring, you can save it in a file only you can read.
             </p>
             <CloudKeyField notify={notify} />
+            {connected && <ConnectPhone />}
           </section>
 
           <section className="setting">

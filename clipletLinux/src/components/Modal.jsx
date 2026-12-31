@@ -26,6 +26,8 @@ export default function Modal({ title, onClose, children, footer, width = 440, f
   useEffect(() => {
     const onKey = (e) => {
       // While a shortcut is being recorded, Escape only cancels that.
+      // With one dialog over another, only the top one closes.
+      if ([...document.querySelectorAll(".modal")].at(-1) !== panel.current) return;
       if (e.key === "Escape" && !e.target.closest?.("[data-recording]")) {
         e.stopPropagation();
         onCloseRef.current();

@@ -28,6 +28,7 @@ mod clip;
 mod cloud_key;
 mod hotkey;
 mod panel;
+mod phone;
 
 use std::sync::{Mutex, MutexGuard};
 
@@ -404,7 +405,8 @@ pub fn run() {
             set_cloud_url,
             sync_status,
             sync_now,
-            cloud_setup_sql
+            cloud_setup_sql,
+            phone::connect_phone
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
