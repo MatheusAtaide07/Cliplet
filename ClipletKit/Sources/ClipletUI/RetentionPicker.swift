@@ -29,7 +29,7 @@ public struct RetentionPicker: View {
                 Text("Not used for \(choice.days) days. This can't be undone.")
             }
         } footer: {
-            Text("Entries you haven't copied for this long are deleted from this device. Entries in a board are kept, and what you sent to the cloud stays there.")
+            Text("Entries you haven't copied for this long are deleted. Entries in a board and entries in the cloud are always kept.")
         }
     }
 

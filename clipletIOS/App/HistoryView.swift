@@ -193,7 +193,7 @@ struct HistoryView: View {
             } description: {
                 Text("In any app, tap Share and choose “Copy to clipboard history”. Or copy something and tap the Paste button.")
                 if model.retentionDays > 0 {
-                    Text("\nEntries you don't use for \(model.retentionDays) days are deleted, unless they are in a board. You can change this in Settings.")
+                    Text("\nEntries you don't use for \(model.retentionDays) days are deleted, unless they are in a board or in the cloud. You can change this in Settings.")
                 }
             }
         }

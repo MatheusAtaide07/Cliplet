@@ -21,8 +21,8 @@ boards and cloud sync are shared. It is meant to be a direct download, so it isn
 - **Search**: the magnifying glass opens the search and the filters by type, date and device. Closing it clears them.
 - **Menu bar**: right-click the paperclip to pause capturing, open the settings or quit.
 - **Deleting** can be undone for five seconds, with the button or ⌘Z.
-- **Settings**: the gear button. Theme (this Mac only), after how long unused entries are deleted, opening at login, which then starts without the
-  panel, and the cloud.
+- **Settings**: the gear button. Theme (this Mac only), after how long unused entries are deleted (never the ones
+  in a board or in the cloud), opening at login, which then starts without the panel, and the cloud.
 - **Cloud sync**: **Settings → Cloud sync**, with your own Supabase project, as on the
   [iPhone](../clipletIOS/README.md#cloud-sync-supabase). For a new project, **Copy setup SQL** there and
   run it in Supabase's SQL Editor. The key is kept in the Keychain. A copied `sb_secret_…` key is not captured.

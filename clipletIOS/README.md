@@ -20,8 +20,8 @@ cloud or delete; holding it shows a preview and the same actions.
   deleted automatically.
 - **Light and dark themes**: follows the device, or pick one in the settings (this device only).
 - **Deleting** can be undone for five seconds.
-- **Cleanup**: entries not used for 30 days are deleted from this device. The settings change that to 7
-  or 15 days, or never.
+- **Cleanup**: entries not used for 30 days are deleted. The settings change that to 7 or 15 days, or
+  never. Entries in a board and entries in the cloud are always kept.
 - **Cloud sync** with your other devices through your own Supabase project, the same one the Linux
   app uses. Nothing is sent unless you send it (or turn on *Send new entries automatically*).
 
@@ -194,7 +194,8 @@ sqlite3 cliplet/cliplet.db "SELECT kind, source, preview_text FROM entries ORDER
   - Deleting an entry that is in the cloud asks whether to remove it from this device or
     everywhere. Entries removed from this device are remembered in `sync_state` (`hidden:<id>`),
     so they don't come back.
-  - `retention_days` only ever removes the copy on this device.
+  - The cleanup (`retention_days`) leaves entries in the cloud alone, here too. An earlier version removed
+    them from this device; the first sync brings those back.
   - The same content saved on two devices becomes one entry.
   - Connecting to another project makes the entries on this device local again.
 - **Gap.** `lab()`, `lch()`, `oklab()` and `oklch()` colors are classified as text on iOS. On Linux

@@ -100,7 +100,7 @@ final class BoardsTests: XCTestCase {
         // Only here: gone, and remembered.
         let here = try add("here", status: "synced")
         XCTAssertTrue(try store.delete(id: here))
-        XCTAssertEqual(try db.read { try HiddenEntries.reason($0, id: here) }, .deleted)
+        XCTAssertTrue(try db.read { try HiddenEntries.isHidden($0, id: here) })
 
         // Everywhere: emptied and hidden until the sync worker is done.
         let all = try add("secret", status: "synced")
@@ -112,24 +112,34 @@ final class BoardsTests: XCTestCase {
         // Never uploaded: just gone. The same while it waits: the sync notices.
         let local = try add("local")
         XCTAssertTrue(try store.delete(id: local, everywhere: true))
-        XCTAssertNil(try db.read { try HiddenEntries.reason($0, id: local) })
+        XCTAssertFalse(try db.read { try HiddenEntries.isHidden($0, id: local) })
         let queued = try add("queued", status: "pending_upload")
         XCTAssertTrue(try store.delete(id: queued))
         XCTAssertEqual(try value("SELECT count(*) FROM entries"), 1)
     }
 
-    func testRetentionOnlyForgetsTheLocalCopyOfCloudEntries() throws {
-        let day = Retention.dayMs
-        let old = try add("old", status: "synced")
-        let edited = try add("edited", status: "synced")
-        let uploading = try add("uploading", status: "pending_upload")
-        try db.write {
-            try $0.execute(sql: "UPDATE entries SET last_used_at = 5")
-            try $0.execute(sql: "UPDATE entries SET dirty = 1 WHERE id = ?", arguments: [edited])
+    func testRetentionKeepsCloudEntries() throws {
+        let kept = try ["synced", "pending_upload", "remote_only", "pending_download"].map { try add($0, status: $0) }
+        let local = try add("local")
+        try db.write { try $0.execute(sql: "UPDATE entries SET last_used_at = 5") }
+        let now = 100 * Retention.dayMs
+        XCTAssertEqual(try db.read { try Retention.expiredCount($0, days: 7, nowMs: now) }, 1)
+        XCTAssertEqual(try Retention.purgeExpired(db, dataDir: dir, nowMs: now), 1)
+        XCTAssertEqual(Set(try store.recentEntries().map(\.id)), Set(kept))
+        XCTAssertNil(try store.entry(id: local))
+        XCTAssertEqual(try value("SELECT count(*) FROM sync_state"), 0)
+    }
+
+    /// Notes of the cleanup from when it removed cloud entries. The ones of the user's own deletions stay.
+    func testForgettingOldCleanupNotes() throws {
+        try db.write { db in
+            try HiddenEntries.hide(db, id: "mine")
+            XCTAssertFalse(try HiddenEntries.forgetExpired(db))
+            try db.execute(sql: "INSERT INTO sync_state (key, value) VALUES ('hidden:old', 'expired:5')")
+            XCTAssertTrue(try HiddenEntries.forgetExpired(db))
+            XCTAssertFalse(try HiddenEntries.isHidden(db, id: "old"))
+            XCTAssertTrue(try HiddenEntries.isHidden(db, id: "mine"))
         }
-        XCTAssertEqual(try Retention.purgeExpired(db, dataDir: dir, nowMs: 100 * day), 1)
-        XCTAssertEqual(Set(try store.recentEntries().map(\.id)), [edited, uploading])
-        XCTAssertEqual(try db.read { try HiddenEntries.reason($0, id: old) }, .expired(lastUsedAt: 5))
     }
 
     func testAutoUploadQueuesNewEntries() throws {

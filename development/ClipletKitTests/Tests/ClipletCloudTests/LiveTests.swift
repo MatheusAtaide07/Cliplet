@@ -267,25 +267,24 @@ final class LiveTests: XCTestCase {
 
     func testRemovingFromThisDeviceOnly() async throws {
         let (a, b) = try await two()
-        let gone = try a.add("not on B"), old = try a.add("old", used: 1000)
+        let gone = try a.add("not on B"), old = try a.add("old", used: 1000), before = try a.add("before", used: 1000)
         try await a.cloud.sync()
         try await b.cloud.sync()
         try b.store.delete(id: gone)
-        try b.store.purgeExpired() // removes "old", like at every start
-        XCTAssertEqual(try b.ids(), [])
+        try b.store.purgeExpired() // like at every start: entries in the cloud stay
+        XCTAssertEqual(Set(try b.ids()), [old, before])
+        // The cleanup once removed them, with a note. They come back, and only they.
+        try b.exec("DELETE FROM entries WHERE id = ?", [before])
+        try b.exec("INSERT INTO sync_state (key, value) VALUES (?, 'expired:1000')", ["hidden:" + before])
         try await b.cloud.sync()
+        XCTAssertEqual(Set(try b.ids()), [old, before])
         // It stays away even when the row changes in the cloud, and stays on A.
         try a.store.touch(ids: [gone])
         try a.store.createBoard(name: "B", color: "#EF4444")
         try await a.cloud.sync()
         try await b.cloud.sync()
-        XCTAssertEqual(try b.ids(), [])
-        XCTAssertEqual(try a.ids().count, 2)
-        // One that only expired is back once another device uses it.
-        try a.store.touch(ids: [old])
-        try await a.cloud.sync()
-        try await b.cloud.sync()
-        XCTAssertEqual(try b.ids(), [old])
+        XCTAssertEqual(Set(try b.ids()), [old, before])
+        XCTAssertEqual(try a.ids().count, 3)
         // Deleting it for everyone also clears the note.
         try a.store.delete(id: gone, everywhere: true)
         try await a.cloud.sync()

@@ -116,7 +116,7 @@ public enum Entries {
                 try db.execute(sql: "DELETE FROM entry_boards WHERE entry_id = ?", arguments: [id])
             } else {
                 try db.execute(sql: "DELETE FROM entries WHERE id = ?", arguments: [id])
-                if inCloud { try HiddenEntries.hide(db, id: id, .deleted) }
+                if inCloud { try HiddenEntries.hide(db, id: id) }
             }
             return (true, row["file_path"])
         }
@@ -152,44 +152,35 @@ public enum Entries {
     }
 }
 
-/// Cloud entries this device no longer keeps. They stay in the cloud, so without a note the next
-/// sync would add them again. Stored in `sync_state` (`hidden:<entry id>`), which only the sync
-/// code reads, so the schema stays the same as on Linux.
+/// Cloud entries the user deleted from this device only. They stay in the cloud, so without a note
+/// the next sync would add them again. Stored in `sync_state` (`hidden:<entry id>`), which only the
+/// sync code reads, so the schema stays the same as on Linux.
 public enum HiddenEntries {
-    public enum Reason: Equatable, Sendable {
-        /// The user deleted it from this device.
-        case deleted
-        /// Local retention removed it when it was last used at this time (epoch ms). It comes
-        /// back if another device uses it again.
-        case expired(lastUsedAt: Int64)
-    }
-
     static let prefix = "hidden:"
 
-    public static func hide(_ db: Database, id: String, _ reason: Reason) throws {
-        let value = switch reason {
-        case .deleted: "deleted"
-        case .expired(let ms): "expired:\(ms)"
-        }
-        try db.execute(sql: "INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, ?)",
-                       arguments: [prefix + id, value])
+    public static func hide(_ db: Database, id: String) throws {
+        try db.execute(sql: "INSERT OR REPLACE INTO sync_state (key, value) VALUES (?, 'deleted')", arguments: [prefix + id])
     }
 
-    public static func reason(_ db: Database, id: String) throws -> Reason? {
-        guard let value = try String.fetchOne(db, sql: "SELECT value FROM sync_state WHERE key = ?",
-                                              arguments: [prefix + id]) else { return nil }
-        if value.hasPrefix("expired:"), let ms = Int64(value.dropFirst(8)) { return .expired(lastUsedAt: ms) }
-        return .deleted
+    public static func isHidden(_ db: Database, id: String) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT EXISTS (SELECT 1 FROM sync_state WHERE key = ?)", arguments: [prefix + id]) ?? false
     }
 
     public static func unhide(_ db: Database, id: String) throws {
         try db.execute(sql: "DELETE FROM sync_state WHERE key = ?", arguments: [prefix + id])
     }
+
+    /// The automatic cleanup used to remove cloud entries from this device too, with a note of its
+    /// own. Forgets those notes. Returns whether there were any.
+    public static func forgetExpired(_ db: Database) throws -> Bool {
+        try db.execute(sql: "DELETE FROM sync_state WHERE key LIKE 'hidden:%' AND value LIKE 'expired:%'")
+        return db.changesCount > 0
+    }
 }
 
 /// Automatic history cleanup: entries not used for `settings.retention_days` days are deleted,
-/// with their media file. For entries in the cloud this only removes the copy here, never the one
-/// in the cloud. (clipletLinux/crates/core/src/retention.rs keeps those; a phone has less room.)
+/// with their media file. Entries in a board, in the cloud or on their way there are kept, like in
+/// clipletLinux/crates/core/src/retention.rs.
 public enum Retention {
     public static let defaultDays: Int64 = 30
     /// What the user can pick, in days, the same as on Linux. 0 = never delete.
@@ -199,7 +190,7 @@ public enum Retention {
     /// Entries last used before the first argument. The second: whether the ones in a board are kept.
     private static let expired = """
         last_used_at < ?
-           AND sync_status IN ('local_only', 'synced', 'remote_only') AND dirty = 0
+           AND sync_status = 'local_only'
            AND (? = 0 OR NOT EXISTS
                   (SELECT 1 FROM entry_boards eb WHERE eb.entry_id = entries.id))
         """
@@ -215,10 +206,9 @@ public enum Retention {
                                 arguments: [nowMs - Int64(days) * dayMs, keepsBoards(db) ? 1 : 0]) ?? 0
     }
 
-    /// Deletes every entry whose `last_used_at` is more than `retention_days` before `now`,
-    /// except those with something still to upload or download. Entries in a board are kept
-    /// while `keep_board_entries` is 1. Rows go first, files after the commit. Returns how many
-    /// entries were deleted.
+    /// Deletes every `local_only` entry whose `last_used_at` is more than `retention_days` before
+    /// `now`. Entries in a board are kept while `keep_board_entries` is 1. Rows go first, files
+    /// after the commit. Returns how many entries were deleted.
     @discardableResult
     public static func purgeExpired(_ writer: any DatabaseWriter, dataDir: URL, nowMs: Int64) throws -> Int {
         let files = try writer.writeWithoutTransaction { db -> [String?] in
@@ -227,14 +217,8 @@ public enum Retention {
                 let days = try ClipletDatabase.settingInt(db, "retention_days", default: defaultDays)
                 guard days > 0 else { return .commit }
                 let cutoff = nowMs - days * dayMs
-                let rows = try Row.fetchAll(db, sql: """
-                    DELETE FROM entries WHERE \(expired)
-                    RETURNING id, sync_status, last_used_at, file_path
-                    """, arguments: [cutoff, keepsBoards(db) ? 1 : 0])
-                for row in rows where (row["sync_status"] as String) != SyncStatus.localOnly.rawValue {
-                    try HiddenEntries.hide(db, id: row["id"], .expired(lastUsedAt: row["last_used_at"]))
-                }
-                files = rows.map { $0["file_path"] }
+                files = try Optional<String>.fetchAll(db, sql: "DELETE FROM entries WHERE \(expired) RETURNING file_path",
+                                                      arguments: [cutoff, keepsBoards(db) ? 1 : 0])
                 return .commit
             }
             return files

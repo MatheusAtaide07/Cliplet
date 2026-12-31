@@ -52,6 +52,7 @@ actor SyncEngine {
     func sync(retryFailed: Bool) async throws -> SyncReport {
         report = SyncReport()
         try await switchProjectIfNeeded()
+        try await bringBackExpired()
         if retryFailed {
             try await db.write { db in
                 try db.execute(sql: """
@@ -111,6 +112,15 @@ actor SyncEngine {
             return files
         }
         remove(files)
+    }
+
+    /// What the automatic cleanup removed from this device when it didn't keep cloud entries yet: reads
+    /// all entries once more, which only adds the missing ones.
+    private func bringBackExpired() async throws {
+        try await db.write { db in
+            guard try HiddenEntries.forgetExpired(db) else { return }
+            try db.execute(sql: "DELETE FROM sync_state WHERE key = 'cursor:entries'")
+        }
     }
 
     private func registerDevice() async throws {
@@ -657,13 +667,7 @@ extension SyncEngine {
             return false
         }
 
-        // Removed from this device only. One that merely expired comes back when used again.
-        switch try HiddenEntries.reason(db, id: e.id) {
-        case .deleted: return false
-        case .expired(let used) where e.last_used_at <= used: return false
-        case .expired: try HiddenEntries.unhide(db, id: e.id)
-        case nil: break
-        }
+        if try HiddenEntries.isHidden(db, id: e.id) { return false } // the user removed it from this device
         if e.text_content == nil && e.storage_path == nil { return false } // no content: can't be used
 
         // New here. The same content saved on this device and not yet in the cloud is merged into
